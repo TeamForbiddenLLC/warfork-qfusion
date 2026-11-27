@@ -1011,6 +1011,16 @@ models/mapobjects/rocks/blockyrocks/albedo
 	}
 }
 
+models/mapobjects/rocks/stylizedpack1/albedo
+{
+	qer_editorimage models/mapobjects/rocks/stylizedpack1/albedo.tga
+	q3map_vertexcolor 0.894118 0.886275 0.870588
+
+	{
+		material models/mapobjects/rocks/stylizedpack1/albedo
+		rgbgen vertex
+	}
+}
 
 
 //==================================================

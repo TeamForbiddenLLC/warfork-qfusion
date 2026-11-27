@@ -674,6 +674,6 @@ textures/factory/construction_debris
 	surfaceparm dust
 
 	{
-		material textures/factory/construction_debris.png textures/factory/construction_debris.png
+		material textures/factory/construction_debris
 	}
 }

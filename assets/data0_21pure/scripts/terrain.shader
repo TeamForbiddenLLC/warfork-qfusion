@@ -47,7 +47,27 @@ textures/terrain/rocks002_512x512
 	surfaceparm dust
 
 	{
-		material textures/terrain/rocks002_1024x1024.png textures/terrain/rocks001_1024x1024_norm.png
+		material textures/terrain/rocks002_512x512.png textures/terrain/rocks001_1024x1024_norm.png
+	}
+}
+
+textures/terrain/rocks002_dectrans
+{
+	qer_editorimage textures/terrain/previews/rocks002_dectrans_preview.jpg
+	//qer_trans 0.5
+	qer_alphafunc gequal 0.5
+	surfaceparm nomarks
+	surfaceparm nodlight
+	surfaceparm nonsolid
+	surfaceparm trans
+	polygonOffset
+	q3map_deluxe_minangle 32
+	surfaceparm dust
+
+	{
+		material textures/terrain/rocks002_dectrans textures/terrain/rocks002_dectrans_norm
+		blendfunc blend
+		alphagen vertex
 	}
 }
 
