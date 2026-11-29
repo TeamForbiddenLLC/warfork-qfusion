@@ -89,17 +89,18 @@ textures/wsw_city1/cityfog_darkblue
 
 textures/wsw_city1/cables1
 {
+	qer_editorimage textures/wsw_city1/cables1.png
+	qer_alphafunc gequal 0.1
 	cull none
+	surfaceparm nolightmap
 	surfaceparm nonsolid
 	surfaceparm nomarks
 	surfaceparm trans
 	nopicmip
-	qer_editorimage textures/wsw_city1/cables1.png
-	surfaceparm nolightmap
 
 	{
+		material textures/wsw_city1/cables1
 		rgbgen vertex
-		material
 		alphafunc GT0
 		depthWrite
 		blendfunc blend
@@ -108,12 +109,14 @@ textures/wsw_city1/cables1
 
 textures/wsw_city1/cables2
 {
+	qer_editorimage textures/wsw_city1/cables2.png
+	qer_alphafunc gequal 0.1
 	cull none
 	surfaceparm nonsolid
 	surfaceparm nomarks
 	surfaceparm trans
 	nopicmip
-	qer_editorimage textures/wsw_city1/cables2.png
+
 	surfaceparm nolightmap
 
 	{
@@ -127,12 +130,13 @@ textures/wsw_city1/cables2
 
 textures/wsw_city1/wires1
 {
+	qer_editorimage textures/wsw_city1/wires1.png
+	qer_alphafunc gequal 0.1
 	cull none
 	surfaceparm nonsolid
 	surfaceparm nomarks
 	surfaceparm trans
 	nopicmip
-	qer_editorimage textures/wsw_city1/wires1.png
 	surfaceparm nolightmap
 
 	{
@@ -146,11 +150,12 @@ textures/wsw_city1/wires1
 
 textures/wsw_city1/wires2
 {
+	qer_editorimage textures/wsw_city1/wires2.png
+	qer_alphafunc gequal 0.1
 	surfaceparm nonsolid
 	surfaceparm trans
 	surfaceparm nomarks
 	nopicmip
-	qer_editorimage textures/wsw_city1/wires2.png
 	surfaceparm nolightmap
 	cull none
 
@@ -165,12 +170,13 @@ textures/wsw_city1/wires2
 
 textures/wsw_city1/wires3
 {
+	qer_editorimage textures/wsw_city1/wires3.png
+	qer_alphafunc gequal 0.1
 	surfaceparm nonsolid
 	surfaceparm trans
 	surfaceparm nomarks
 	nopicmip
 	cull none
-	qer_editorimage textures/wsw_city1/wires3.png
 	surfaceparm nolightmap
 
 	{
@@ -184,12 +190,13 @@ textures/wsw_city1/wires3
 
 textures/wsw_city1/wires4
 {
+	qer_editorimage textures/wsw_city1/wires4.png
+	qer_alphafunc gequal 0.1
 	surfaceparm nonsolid
 	surfaceparm trans
 	surfaceparm nomarks
 	nopicmip
 	cull none
-	qer_editorimage textures/wsw_city1/wires4.png
 	surfaceparm nolightmap
 
 	{
@@ -203,12 +210,13 @@ textures/wsw_city1/wires4
 
 textures/wsw_city1/wires5
 {
+	qer_editorimage textures/wsw_city1/wires5.png
+	qer_alphafunc gequal 0.1
 	surfaceparm nonsolid
 	surfaceparm trans
 	surfaceparm nomarks
 	nopicmip
 	cull none
-	qer_editorimage textures/wsw_city1/wires5.png
 	surfaceparm nolightmap
 
 	{

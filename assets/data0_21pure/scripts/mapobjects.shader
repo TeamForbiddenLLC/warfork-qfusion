@@ -974,7 +974,7 @@ models/mapobjects/lights/fluo-pack/albedo
 
 models/mapobjects/rocks/cliffrock/albedo
 {
-	qer_editorimage models/mapobjects/rocks/cliffrock/radiant.tga
+	qer_editorimage models/mapobjects/rocks/cliffrock/albedo
 	//q3map_maxsamplesize 4
 	q3map_minsmooth 1.5
 	q3map_vertexcolor #f#ffcc6e
@@ -993,7 +993,7 @@ models/mapobjects/rocks/cliffrock/albedo
 
 models/mapobjects/rocks/blockyrocks/albedo
 {
-	qer_editorimage models/mapobjects/rocks/blockyrocks/radiant.tga
+	qer_editorimage models/mapobjects/rocks/blockyrocks/albedo
 	//q3map_maxsamplesize 4
 	q3map_minsmooth 1.5
 	q3map_deluxe_minangle 50
