@@ -2,8 +2,8 @@
 textures/hexagons/pavementfloor01
 {
 	qer_editorimage textures/hexagons/pavementfloor01
-	q3map_chamfer_convexwidth 2
-	q3map_chamfer_concavewidth 1.5
+	q3map_bevel_convexwidth 2
+	q3map_bevel_concavewidth 1.5
 	q3map_deluxe_minangle 24
 
 	{
@@ -14,8 +14,8 @@ textures/hexagons/pavementfloor01
 textures/hexagons/stonecollumn01
 {
 	qer_editorimage textures/hexagons/stonecollumn01
-	q3map_chamfer_convexwidth 2
-	q3map_chamfer_concavewidth 1.5
+	q3map_bevel_convexwidth 2
+	q3map_bevel_concavewidth 1.5
 	q3map_deluxe_minangle 28
 
 	{

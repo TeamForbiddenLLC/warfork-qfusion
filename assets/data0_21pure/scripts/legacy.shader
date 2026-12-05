@@ -103,7 +103,7 @@ textures/cha0s_ws/cement_1_gunky
 textures/cha0s_ws/cement_2
 {
 	qer_editorimage textures/concrete/concretecold01
-	q3map_chamfer_concavewidth 0.5
+	q3map_bevel_concavewidth 0.5
 
 	{
 		material textures/concrete/concretecold01 textures/concrete/concretecold01_norm
@@ -114,7 +114,7 @@ textures/cha0s_ws/cement_2
 textures/cha0s_ws/cement_2_height
 {
 	qer_editorimage textures/concrete/concretecold01
-	q3map_chamfer_concavewidth 0.5
+	q3map_bevel_concavewidth 0.5
 
 	{
 		material textures/concrete/concretecold01 textures/concrete/concretecold01_norm
@@ -184,8 +184,8 @@ endif
 textures/refly_bricks/bricksdark1org
 {	
 	qer_editorimage textures/bricks/bricks_05_black
-	q3map_chamfer_convexwidth 1.75
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 1.75
+	q3map_bevel_concavewidth 1
 	{
 		material textures/bricks/bricks_05_black textures/bricks/bricks_05_norm textures/bricks/bricks_05_gloss
 	}
@@ -194,8 +194,8 @@ textures/refly_bricks/bricksdark1org
 textures/refly_bricks/bricksdark1
 {	
 	qer_editorimage textures/bricks/bricks_05_bricksdark1
-	q3map_chamfer_convexwidth 1.75
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 1.75
+	q3map_bevel_concavewidth 1
 	glossExponent 100
 	glossIntensity 0.2
 	{
@@ -206,8 +206,8 @@ textures/refly_bricks/bricksdark1
 textures/refly_bricks/bricksdark1org
 {	
 	qer_editorimage textures/bricks/bricks_05_bricksdark1
-	q3map_chamfer_convexwidth 1.75
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 1.75
+	q3map_bevel_concavewidth 1
 	glossExponent 100
 	glossIntensity 0.2
 	{
@@ -218,8 +218,8 @@ textures/refly_bricks/bricksdark1org
 textures/refly_bricks/Bricks_Refly_DarkGrey1
 {	
 	qer_editorimage textures/bricks/bricks_05_darkgrey1
-	q3map_chamfer_convexwidth 1.75
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 1.75
+	q3map_bevel_concavewidth 1
 	glossExponent 100
 	glossIntensity 0.2
 	{
@@ -230,8 +230,8 @@ textures/refly_bricks/Bricks_Refly_DarkGrey1
 textures/refly_bricks/bricks1
 {	
 	qer_editorimage textures/bricks/bricks_05_bricks1
-	q3map_chamfer_convexwidth 1.75
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 1.75
+	q3map_bevel_concavewidth 1
 	glossExponent 100
 	glossIntensity 0.4
 	{
@@ -242,8 +242,8 @@ textures/refly_bricks/bricks1
 textures/refly_bricks/bricks2
 {	
 	qer_editorimage textures/bricks/bricks_05_bricks2
-	q3map_chamfer_convexwidth 1.75
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 1.75
+	q3map_bevel_concavewidth 1
 	{
 		material textures/bricks/bricks_05_bricks2 textures/bricks/bricks_05_norm textures/bricks/bricks_05_gloss
 	}
@@ -252,8 +252,8 @@ textures/refly_bricks/bricks2
 textures/refly_bricks/bricks4
 {	
 	qer_editorimage textures/bricks/bricks_05_bricks4
-	q3map_chamfer_convexwidth 1.75
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 1.75
+	q3map_bevel_concavewidth 1
 	glossExponent 100
 	glossIntensity 0.4
 	{
@@ -268,8 +268,8 @@ textures/refly_bricks/bricks4
 textures/wsw_city1/tech_dirt1
 {
 	qer_editorimage textures/terrain/drydirtdark
-	q3map_chamfer_convexwidth 4
-	q3map_chamfer_concavewidth 4
+	q3map_bevel_convexwidth 4
+	q3map_bevel_concavewidth 4
 
 	{
 		material textures/terrain/drydirtdark
@@ -926,8 +926,8 @@ textures/scifi_interior/grid_orange
 textures/scifi_interior/bricks
 {	
 	qer_editorimage textures/bricks/whitebricks6.png
-	q3map_chamfer_convexwidth 2
-	q3map_chamfer_concavewidth 1
+	q3map_bevel_convexwidth 2
+	q3map_bevel_concavewidth 1
 
 	{
 		material textures/bricks/whitebricks6 textures/bricks/whitebricks6_norm.png
