@@ -1134,39 +1134,41 @@ textures/lights/neon2s_10000
 textures/lights/tech
 {
 	qer_editorimage textures/lights/tech.png
+	q3map_lightimage textures/lights/tech.png
 	surfaceparm nomarks
 	surfaceparm nodlight
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
 
-	if ! deluxe
-		{
-			map $lightmap
-			rgbGen identity
-		}
-		{
-			map textures/lights/tech.png
-			blendfunc filter
-		}
-		{
-			map textures/lights/tech.blend.png
-			blendfunc add
-		}
-	endif
-
-	if deluxe
-		{
-			material textures/lights/tech.png $blankbumpimage - textures/lights/tech.blend.png
-		}
-	endif
+	{
+		material textures/lights/tech.png $blankbumpimage - textures/lights/tech.blend.png
+	}
 }
 
+textures/lights/tech_500
+{
+	qer_editorimage textures/lights/tech.png
+	q3map_lightimage textures/lights/tech.png
+	q3map_surfacelight 60
+	surfaceparm nomarks
+	surfaceparm nodlight
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+
+	{
+		material textures/lights/tech.png $blankbumpimage - textures/lights/tech.blend.png
+	}
+}
 
 textures/lights/tech_1000
 {
 	qer_editorimage textures/lights/tech.png
-	q3map_lightimage   textures/lights/tech.png
+	q3map_lightimage textures/lights/tech.png
 	q3map_surfacelight 150
 	surfaceparm nomarks
 	surfaceparm nodlight
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
 
 	{
 		material textures/lights/tech.png $blankbumpimage - textures/lights/tech.blend.png
@@ -2133,6 +2135,87 @@ textures/lights/trim04
 	}
 }
 
+
+textures/lights/trim03_500
+{
+	qer_editorimage textures/lights/trim03.png
+	q3map_lightimage textures/lights/trim03.blend.png
+	q3map_surfacelight 500
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	surfaceparm nomarks
+	surfaceparm nodlight
+	//q3map_subdivide 64
+
+	{
+		material textures/lights/trim03.png textures/lights/trim03_norm.png textures/lights/trim03_gloss.png textures/lights/trim03.blend.png
+	}
+}
+
+
+textures/lights/trim03vcolor_500
+{
+	qer_editorimage textures/lights/trim03.png
+	surfaceparm nomarks
+	surfaceparm nodlight
+	q3map_surfacelight 500
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	//q3map_subdivide 64
+	q3map_vertexcolor 1.0 1.0 1.0
+	q3map_lightColor 1.0 1.0 1.0
+
+	{
+		material textures/lights/trim03.png textures/lights/trim03_norm.png textures/lights/trim03_gloss.png 
+	}
+	
+	{
+		map textures/lights/trim03vcolor.blend.png
+		rgbgen vertex
+		blendFunc GL_SRC_ALPHA GL_ONE
+	}
+}
+
+
+
+textures/lights/trim04_500
+{
+	qer_editorimage textures/lights/trim04.png
+	q3map_lightimage textures/lights/trim04.blend.png
+	q3map_surfacelight 500
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	surfaceparm nomarks
+	surfaceparm nodlight
+	//q3map_subdivide 64
+	
+	{
+		material textures/lights/trim04.png textures/lights/trim04_norm.png textures/lights/trim04_gloss.png textures/lights/trim04.blend.png
+	}
+}
+
+
+textures/lights/trim04vcolor_500
+{
+	qer_editorimage textures/lights/trim04.png
+	q3map_surfacelight 500
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	surfaceparm nomarks
+	surfaceparm nodlight
+	q3map_vertexcolor 1.0 1.0 1.0
+	q3map_lightColor 1.0 1.0 1.0
+	//q3map_subdivide 64
+	
+	{
+		material textures/lights/trim04.png textures/lights/trim04_norm.png textures/lights/trim04_gloss.png
+	}
+	{
+		map textures/lights/trim04vcolor.blend.png
+		rgbgen vertex
+		blendFunc GL_SRC_ALPHA GL_ONE
+	}
+}
 
 
 textures/lights/trim04_1000
@@ -3261,3 +3344,67 @@ if ! deluxe
 	}	
 endif
 }
+
+
+////////////// BOQU2 ////////////////
+
+textures/lights/boqu2_2neonblue_500
+{
+	qer_editorimage textures/boqu2/2neon_blue
+	q3map_lightimage textures/boqu2/2neon_blue
+	q3map_surfacelight 500
+	q3map_lightsubdivide 32
+	surfaceparm nomarks
+	surfaceparm nodlight
+	
+	{
+		material textures/boqu2/2neon_blue textures/boqu2/2neon_blue_norm textures/boqu2/2neon_blue_gloss textures/boqu2/2neon_blue_decal.png 
+	}
+}
+
+textures/lights/boqu2_2neonblue_1000
+{
+	qer_editorimage textures/boqu2/2neon_blue
+	q3map_lightimage textures/boqu2/2neon_blue
+	q3map_surfacelight 1000
+	q3map_lightsubdivide 64
+	surfaceparm nomarks
+	surfaceparm nodlight
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	
+	{
+		material textures/boqu2/2neon_blue textures/boqu2/2neon_blue_norm textures/boqu2/2neon_blue_gloss textures/boqu2/2neon_blue_decal.png 
+	}
+}
+
+textures/lights/boqu2_3neon_500
+{
+	qer_editorimage textures/boqu2/2neon_blue
+	q3map_lightimage textures/boqu2/2neon_blue
+	q3map_surfacelight 500
+	q3map_lightsubdivide 32
+	surfaceparm nomarks
+	surfaceparm nodlight
+	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	
+	{
+		material textures/boqu2/3neon textures/boqu2/3neon_norm textures/boqu2/3neon_gloss textures/boqu/3neon_decal.png 
+	}
+}
+
+textures/lights/boqu2_3neon_1000
+{
+	qer_editorimage textures/boqu2/2neon_blue
+	q3map_lightimage textures/boqu2/2neon_blue
+	q3map_surfacelight 1000
+	q3map_lightsubdivide 64
+	surfaceparm nomarks
+	surfaceparm nodlight
+	
+	{
+		material textures/boqu2/3neon textures/boqu2/3neon_norm textures/boqu2/3neon_gloss textures/boqu/3neon_decal.png 
+	}
+}
+
