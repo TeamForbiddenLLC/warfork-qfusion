@@ -1637,10 +1637,12 @@ textures/boqu/lightstripe_800
 	qer_editorimage textures/boqu/lightstripe.png
 	q3map_lightimage textures/boqu/lightstripe_glow.png
 	q3map_surfacelight 800
-  	q3map_lightsubdivide 128
-	surfaceparm nolightmap
+  	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	q3map_lightsubdivide 32
 	surfaceparm nomarks
 	surfaceparm nodlight
+	surfaceparm nolightmap
 
 if ! deluxe
 	{
@@ -1659,15 +1661,17 @@ if deluxe
 endif
 }
 
-textures/boqu/lightstripe_blue_800
+textures/boqu/lightstripe_blue
 {
 	qer_editorimage textures/boqu/lightstripe_blue.png
 	q3map_lightimage textures/boqu/lightstripe_blue_glow.png
-	q3map_surfacelight 800
-  	q3map_lightsubdivide 128
-	surfaceparm nolightmap
+	q3map_surfacelight 50
+  	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	q3map_lightsubdivide 32
 	surfaceparm nomarks
 	surfaceparm nodlight
+	surfaceparm nolightmap
 
 if ! deluxe
 	{
@@ -1685,6 +1689,36 @@ if deluxe
 	}
 endif
 }
+
+textures/boqu/lightstripe_blue_800
+{
+	qer_editorimage textures/boqu/lightstripe_blue.png
+	q3map_lightimage textures/boqu/lightstripe_blue_glow.png
+	q3map_surfacelight 800
+  	q3map_surfacelight_nodeluxe
+	q3map_backsplash_nodeluxe
+	q3map_lightsubdivide 32
+	surfaceparm nomarks
+	surfaceparm nodlight
+	surfaceparm nolightmap
+
+if ! deluxe
+	{
+		map textures/boqu/lightstripe_blue.png
+	}
+	{
+		map textures/boqu/lightstripe_blue_glow.png 
+		blendFunc blend
+	}	
+endif
+
+if deluxe
+	{
+		material textures/boqu/lightstripe_blue.png textures/boqu/lightstripe_norm.png textures/boqu/lightstripe_gloss.png textures/boqu/lightstripe_blue_glow.png 
+	}
+endif
+}
+
 textures/boqu/simplemid
 {
 	qer_editorimage textures/boqu/simplemid.png
