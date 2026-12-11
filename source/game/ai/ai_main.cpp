@@ -392,7 +392,7 @@ void AI_PickLongRangeGoal( edict_t *self )
 		if( cost == NODE_INVALID )
 			continue;
 
-		cost -= brandom( 0, 2000 ); // allow random variations
+		cost *= brandom( 0.75f, 1.25f ); // allow random variations
 		clamp_low( cost, 1 );
 		weight = ( 1000 * weight ) / ( cost * COST_INFLUENCE ); // Check against cost of getting there
 

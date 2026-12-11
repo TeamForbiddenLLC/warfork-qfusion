@@ -79,6 +79,9 @@ extern cvar_t *sv_botpersonality;
 #define	AI_STEPSIZE	STEPSIZE    // 18
 #define AI_JUMPABLE_HEIGHT		50
 #define AI_JUMPABLE_DISTANCE	360
+#define AI_JUMPABLE_DOWNWARD_RATIO	0.75f	// extra horizontal reach per unit the destination is lower
+#define AI_JUMPABLE_DOWNWARD_RANGE	128		// maximum extra horizontal reach for downhill jumps
+#define AI_JUMPABLE_DOWNWARD_HEIGHT	512		// maximum drop allowed on a downhill jump link
 #define AI_WATERJUMP_HEIGHT		24
 #define AI_MIN_RJ_HEIGHT		128
 #define AI_MAX_RJ_HEIGHT		512

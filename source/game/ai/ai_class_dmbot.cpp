@@ -1361,7 +1361,10 @@ float BOT_DMclass_PlayerWeight( edict_t *self, edict_t *enemy )
 //==========================================
 static void BOT_DMclass_UpdateStatus( edict_t *self )
 {
-	float LowNeedFactor = 0.5;
+	float OwnedEmptyAmmoFactor = 0.15f;
+	float OwnedFullAmmoFactor = 0.01f;
+	float armorNeed;
+	float armorScale;
 	gclient_t *client;
 	int i;
 	bool onlyGotGB = true;
@@ -1372,6 +1375,11 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 	client = self->r.client;
 
 	ai = self->ai;
+
+	// how much protection is the bot still missing? 1 = none, 0 = fully armored
+	armorNeed = 1.0f - self->r.client->resp.armor / (float)GS_Armor_MaxCountForTag( ARMOR_RA );
+	clamp( armorNeed, 0.0f, 1.0f );
+	armorScale = armorNeed * armorNeed;
 
 	FOREACH_GOALENT( goalEnt )
 	{
@@ -1403,21 +1411,18 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 			{
 				if( client->ps.inventory[ent->item->tag] )
 				{
-					if( client->ps.inventory[ent->item->ammo_tag] )
-					{
-						// find ammo item for this weapon
-						gsitem_t *ammoItem = GS_FindItemByTag( ent->item->ammo_tag );
-						if( ammoItem->inventory_max )
-						{
-							ai->status.entityWeights[i] *= (0.5 + 0.5 * (1.0 - (float)client->ps.inventory[ent->item->ammo_tag] / ammoItem->inventory_max));
-						}
-						ai->status.entityWeights[i] *= LowNeedFactor;
-					}
-					else
-					{
-						// we need some ammo
-						ai->status.entityWeights[i] *= LowNeedFactor;
-					}
+					// already owned: scale its weight down by remaining ammo, so the
+					// bot looks for another item instead of picking the same one again
+					gsitem_t *ammoItem = GS_FindItemByTag( ent->item->ammo_tag );
+					float ammoFrac = 1.0f;
+
+					if( ammoItem && ammoItem->inventory_max > 0 )
+						ammoFrac = (float)client->ps.inventory[ent->item->ammo_tag] / ammoItem->inventory_max;
+					clamp( ammoFrac, 0.0f, 1.0f );
+
+					ai->status.entityWeights[i] *= OwnedEmptyAmmoFactor
+						+ ( OwnedFullAmmoFactor - OwnedEmptyAmmoFactor ) * ammoFrac;
+
 					onlyGotGB = false;
 				}
 			}
@@ -1440,7 +1445,7 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 						if( weaponItem->ammo_tag == ent->item->tag )
 						{
 							if( !client->ps.inventory[weaponItem->tag] )
-								self->ai->status.entityWeights[i] *= LowNeedFactor;
+								self->ai->status.entityWeights[i] *= 0.5f;
 						}
 					}
 #endif
@@ -1448,19 +1453,15 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 			}
 			else if( ent->item->type & IT_ARMOR )
 			{
-				if ( self->r.client->resp.armor < ent->item->inventory_max || !ent->item->inventory_max )
+				// can't pick up an armor type once we're at its max count (path is skipped entirely)
+				if( ent->item->inventory_max && self->r.client->resp.armor >= ent->item->inventory_max )
 				{
-					if( ent->item->inventory_max )
-					{
-						if( ( (float)self->r.client->resp.armor / (float)ent->item->inventory_max ) > 0.75 )
-							ai->status.entityWeights[i] = self->ai->pers.inventoryWeights[ent->item->tag] * LowNeedFactor;
-					}
-					else
-						ai->status.entityWeights[i] = self->ai->pers.inventoryWeights[ent->item->tag];
+					ai->status.entityWeights[i] = 0;
 				}
 				else
 				{
-					ai->status.entityWeights[i] = 0;
+					// scale armor desire by how much protection we're still missing
+					ai->status.entityWeights[i] = self->ai->pers.inventoryWeights[ent->item->tag] * armorScale;
 				}
 			}
 			else if( ent->item->type & IT_HEALTH )
@@ -1497,7 +1498,7 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 			ent = goalEnt->ent;
 
 			if( ent->item && ent->item->type & IT_WEAPON )
-				self->ai->status.entityWeights[i] *= 2.0f;
+				self->ai->status.entityWeights[i] *= 3.0f;
 		}
 	}
 }
@@ -1774,11 +1775,11 @@ void BOT_DMclass_InitPersistant( edict_t *self )
 
 	// weapons
 	self->ai->pers.inventoryWeights[WEAP_GUNBLADE] = 0.0f;
-	self->ai->pers.inventoryWeights[WEAP_MACHINEGUN] = 0.75f;
+	self->ai->pers.inventoryWeights[WEAP_MACHINEGUN] = 0.8f;
 	self->ai->pers.inventoryWeights[WEAP_RIOTGUN] = 0.75f;
 	self->ai->pers.inventoryWeights[WEAP_GRENADELAUNCHER] = 0.7f;
 	self->ai->pers.inventoryWeights[WEAP_ROCKETLAUNCHER] = 0.8f;
-	self->ai->pers.inventoryWeights[WEAP_PLASMAGUN] = 0.75f;
+	self->ai->pers.inventoryWeights[WEAP_PLASMAGUN] = 0.8f;
 	self->ai->pers.inventoryWeights[WEAP_ELECTROBOLT] = 0.8f;
 	self->ai->pers.inventoryWeights[WEAP_LASERGUN] = 0.8f;
 
@@ -1793,10 +1794,10 @@ void BOT_DMclass_InitPersistant( edict_t *self )
 	self->ai->pers.inventoryWeights[AMMO_LASERS] = 0.7f;
 
 	// armor
-	self->ai->pers.inventoryWeights[ARMOR_RA] = self->ai->pers.cha.armor_grabber * 2.0f;
+	self->ai->pers.inventoryWeights[ARMOR_RA] = self->ai->pers.cha.armor_grabber * 1.6f;
 	self->ai->pers.inventoryWeights[ARMOR_YA] = self->ai->pers.cha.armor_grabber * 1.0f;
 	self->ai->pers.inventoryWeights[ARMOR_GA] = self->ai->pers.cha.armor_grabber * 0.75f;
-	self->ai->pers.inventoryWeights[ARMOR_SHARD] = self->ai->pers.cha.armor_grabber * 0.5f;
+	self->ai->pers.inventoryWeights[ARMOR_SHARD] = self->ai->pers.cha.armor_grabber * 0.1f;
 
 	// health
 	self->ai->pers.inventoryWeights[HEALTH_MEGA] = /*self->ai->pers.cha.health_grabber **/ 2.0f;
@@ -1808,8 +1809,8 @@ void BOT_DMclass_InitPersistant( edict_t *self )
 	// backpack
 	self->ai->pers.inventoryWeights[AMMO_PACK] = 0.4f;
 
-	self->ai->pers.inventoryWeights[POWERUP_QUAD] = self->ai->pers.cha.offensiveness * 2.0f;
-	self->ai->pers.inventoryWeights[POWERUP_SHELL] = self->ai->pers.cha.offensiveness * 2.0f;
+	self->ai->pers.inventoryWeights[POWERUP_QUAD] = self->ai->pers.cha.offensiveness * 4.0f;
+	self->ai->pers.inventoryWeights[POWERUP_SHELL] = self->ai->pers.cha.offensiveness * 4.0f;
 
 	// scale the inventoryWeights by the character weapon affinities
 	// FIXME: rewrite this loop!

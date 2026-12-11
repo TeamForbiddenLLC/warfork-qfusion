@@ -117,6 +117,22 @@ int AI_findNodeInRadius( int from, vec3_t org, float rad, bool ignoreHeight )
 }
 
 
+//=================
+//AI_NodeXZDistance
+// horizontal distance between two nodes (height ignored)
+//=================
+static float AI_NodeXZDistance( int n1, int n2 )
+{
+	vec3_t eorg;
+
+	eorg[0] = nodes[n2].origin[0] - nodes[n1].origin[0];
+	eorg[1] = nodes[n2].origin[1] - nodes[n1].origin[1];
+	eorg[2] = 0;
+
+	return VectorLengthFast( eorg );
+}
+
+
 //==========================================
 // AI_FindLinkDistance
 // returns world distance between both nodes
@@ -129,20 +145,20 @@ static float AI_FindLinkDistance( int n1, int n2, int linkType )
 	if( nodes[n1].flags & NODEFLAGS_TELEPORTER_IN && nodes[n2].flags & NODEFLAGS_TELEPORTER_OUT )
 		return NODE_DENSITY; //not 0, just because teleporting has a strategical cost
 
-	dist = DistanceFast( nodes[n1].origin, nodes[2].origin );
+	dist = DistanceFast( nodes[n1].origin, nodes[n2].origin );
 
 	// scale some distances because of their strategical cost
 	if( linkType == LINK_ROCKETJUMP )
-		dist *= 8;
+		dist *= 4;
 
 	if( linkType == LINK_FALL )
-		dist *= 3;
+		dist *= 3.5;
 
 	if( linkType == LINK_CROUCH )
 		dist *= 3;
 
 	if( linkType & LINK_JUMP )
-		dist *= 2.5;
+		dist *= 1.25;
 
 	return dist;
 }
@@ -876,6 +892,7 @@ static int AI_IsJumpLink( int n1, int n2 )
 {
 	int link;
 	int climblink = 0;
+	float maxdist;
 
 	if( n1 == n2 || n1 == NODE_INVALID || n2 == NODE_INVALID )
 		return LINK_INVALID;
@@ -940,13 +957,23 @@ static int AI_IsJumpLink( int n1, int n2 )
 			return LINK_INVALID;
 
 		heightdiff = fo2[2] - fo1[2]; //if n2 is higher, shorten xzplane dist
-		if( heightdiff < 0 )
+		maxdist = AI_JUMPABLE_DISTANCE;
+		if( heightdiff < 0 ) //n2 is lower: falling gives more air time, allow more horizontal distance
+		{
+			float downward = -heightdiff;
+			if( downward > AI_JUMPABLE_DOWNWARD_HEIGHT ) //too big a drop, leave it to fall links
+				return LINK_INVALID;
+			downward *= AI_JUMPABLE_DOWNWARD_RATIO;
+			if( downward > AI_JUMPABLE_DOWNWARD_RANGE )
+				downward = AI_JUMPABLE_DOWNWARD_RANGE;
+			maxdist += downward;
 			heightdiff = 0;
+		}
 
 		//xzplane dist is valid?
 		fo2[2] = fo1[2];
 		dist = DistanceFast( fo1, fo2 );
-		if( ( dist + heightdiff ) < AI_JUMPABLE_DISTANCE && dist > 24 )
+		if( ( dist + heightdiff ) < maxdist && dist > 24 )
 			return LINK_JUMP;
 	}
 
@@ -963,7 +990,7 @@ int AI_LinkCloseNodes_JumpPass( int start )
 {
 	int n1, n2;
 	int count = 0;
-	float pLinkRadius = AI_JUMPABLE_DISTANCE;
+	float pLinkRadius = AI_JUMPABLE_DISTANCE + AI_JUMPABLE_DOWNWARD_RANGE;
 	bool ignoreHeight = true;
 	int linkType;
 
@@ -980,16 +1007,23 @@ int AI_LinkCloseNodes_JumpPass( int start )
 		{
 			if( n1 != n2 && !AI_PlinkExists( n1, n2 ) )
 			{
-				linkType = AI_IsJumpLink( n1, n2 );
-				if( linkType == LINK_JUMP && pLinks[n1].numLinks < NODES_MAX_PLINKS )
+				//downhill jumps may use the extended radius, flat and upwards ones may not
+				bool mayExtend = AI_NodeXZDistance( n1, n2 ) <= AI_JUMPABLE_DISTANCE
+					|| nodes[n2].origin[2] < nodes[n1].origin[2];
+
+				if( mayExtend )
 				{
-					int cost;
-					//make sure there isn't a good 'standard' path for it
-					cost = AI_FindCost( n1, n2, ( LINK_MOVE|LINK_STAIRS|LINK_FALL|LINK_WATER|LINK_WATERJUMP|LINK_CROUCH ) );
-					if( cost == -1 || cost > 4 )
+					linkType = AI_IsJumpLink( n1, n2 );
+					if( linkType == LINK_JUMP && pLinks[n1].numLinks < NODES_MAX_PLINKS )
 					{
-						if( AI_AddLink( n1, n2, LINK_JUMP ) )
-							count++;
+						int cost;
+						//make sure there isn't a good 'standard' path for it
+						cost = AI_FindCost( n1, n2, ( LINK_MOVE|LINK_STAIRS|LINK_FALL|LINK_WATER|LINK_WATERJUMP|LINK_CROUCH ) );
+						if( cost == -1 || cost > 4 )
+						{
+							if( AI_AddLink( n1, n2, LINK_JUMP ) )
+								count++;
+						}
 					}
 				}
 			}
