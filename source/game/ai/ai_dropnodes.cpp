@@ -517,6 +517,12 @@ void AITools_InitEditnodes( void )
 		return;
 	}
 
+	if( game.numBots )
+	{
+		Com_Printf( "       : Can't edit nodes while bots are playing. Remove them first (g_numbots 0).\n" );
+		return;
+	}
+
 	if( nav.loaded )
 	{
 		AI_InitNavigationData( true );
@@ -539,7 +545,13 @@ void AITools_InitMakenodes( void )
 		return;
 	}
 
-	if( nav.loaded ) 
+	if( game.numBots )
+	{
+		Com_Printf( "       : Can't edit nodes while bots are playing. Remove them first (g_numbots 0).\n" );
+		return;
+	}
+
+	if( nav.loaded )
 	{
 		AI_InitNavigationData( true );
 

@@ -565,7 +565,8 @@ void BOT_DMclass_Move( edict_t *self, usercmd_t *ucmd )
 				// walk the final stretch to an item the bot can't keep in front;
 				// the capped yaw rate then has a chance to catch up with the heading
 				if( self->ai->next_node == self->ai->goal_node
-					&& self->ai->goalEnt && self->ai->goalEnt->ent->item
+					&& self->ai->goalEnt && self->ai->goalEnt->ent
+					&& self->ai->goalEnt->ent->item
 					&& !G_InFront( self, self->ai->goalEnt->ent ) )
 					ucmd->buttons |= BUTTON_WALK;
 
@@ -1365,6 +1366,8 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 	float OwnedFullAmmoFactor = 0.01f;
 	float armorNeed;
 	float armorScale;
+	float healthNeed;
+	float healthScale;
 	gclient_t *client;
 	int i;
 	bool onlyGotGB = true;
@@ -1380,6 +1383,11 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 	armorNeed = 1.0f - self->r.client->resp.armor / (float)GS_Armor_MaxCountForTag( ARMOR_RA );
 	clamp( armorNeed, 0.0f, 1.0f );
 	armorScale = armorNeed * armorNeed;
+
+	// how urgent is healing? 1 = nearly dead, 0 = full health
+	healthNeed = 1.0f - self->health / (float)self->max_health;
+	clamp( healthNeed, 0.0f, 1.0f );
+	healthScale = healthNeed * healthNeed;
 
 	FOREACH_GOALENT( goalEnt )
 	{
@@ -1466,21 +1474,16 @@ static void BOT_DMclass_UpdateStatus( edict_t *self )
 			}
 			else if( ent->item->type & IT_HEALTH )
 			{
-				if( ent->item->tag == HEALTH_MEGA || ent->item->tag == HEALTH_ULTRA || ent->item->tag == HEALTH_SMALL )
+				// 5hp bubbles stay a grab-if-in-path item, never worth traveling for
+				if( ent->item->tag == HEALTH_SMALL )
 					ai->status.entityWeights[i] = self->ai->pers.inventoryWeights[ent->item->tag];
+				// normal healths can't be picked up at full health
+				else if( self->health >= self->max_health )
+					ai->status.entityWeights[i] = 0;
 				else
 				{
-					if( self->health >= self->max_health )
-						ai->status.entityWeights[i] = 0;
-					else
-					{
-						float health_func;
-
-						health_func = self->health / self->max_health;
-						health_func *= health_func;
-
-						ai->status.entityWeights[i] = self->ai->pers.inventoryWeights[ent->item->tag] + ( 1.1f - health_func );
-					}
+					// the lower the health, the farther the bot is willing to walk for it
+					ai->status.entityWeights[i] = self->ai->pers.inventoryWeights[ent->item->tag] * ( 1.0f + 5.0f * healthScale );
 				}
 			}
 			else if( ent->item->type & IT_POWERUP )
