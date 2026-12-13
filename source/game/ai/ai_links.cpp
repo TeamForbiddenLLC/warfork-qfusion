@@ -152,10 +152,10 @@ static float AI_FindLinkDistance( int n1, int n2, int linkType )
 		dist *= 4;
 
 	if( linkType == LINK_FALL )
-		dist *= 3.5;
+		dist *= 4;
 
 	if( linkType == LINK_CROUCH )
-		dist *= 3;
+		dist *= 6;
 
 	if( linkType & LINK_JUMP )
 		dist *= 1.25;
