@@ -14,7 +14,9 @@ textures/water/calmwater_vcolor
 	surfaceparm water
 	surfaceparm nodlight
 	q3map_vertexcolor #699e00
-	q3map_lightmapsamplesize 32
+	tessSize 512 // tessSize forces the surfaces from different brushes to be merged.
+	surfaceparm nolightmap
+	//q3map_lightmapsamplesize 32
 	sort portal
 
 	if GLSL && portalMaps
@@ -67,6 +69,8 @@ textures/water/watergoo_vcolor
 	surfaceparm nonsolid
 	surfaceparm water
 	surfaceparm nodlight
+	tessSize 512 // tessSize forces the surfaces from different brushes to be merged.
+	surfaceparm nolightmap
 	//q3map_lightmapsamplesize 32
 	q3map_vertexcolor #699e00
 	sort portal
@@ -114,6 +118,40 @@ textures/water/watergoo_vcolor
 }
 
 
+textures/water/bluewaterflat
+{
+	qer_editorimage textures/world/water/nateswater.tga
+	surfaceparm nonsolid
+	surfaceparm trans
+	surfaceparm water
+	cull disable
+	tessSize 512 // tessSize forces the surfaces from different brushes to be merged.
+	surfaceparm nolightmap
+	qer_trans 0.5
+	q3map_globaltexture
+	
+	{
+		map textures/world/water/nateswater.tga
+		rgbGen identity
+		tcMod scale -0.4 -0.4
+		tcMod scroll -0.01 -0.012
+		tcMod turb 0.25 0.4 1 0.02
+		blendfunc blend
+	}
+	{
+		map textures/world/water/nateswater.tga
+		blendFunc GL_ONE_MINUS_SRC_ALPHA GL_ONE
+		rgbGen const 0.25 0.25 0.25
+		tcMod scale 0.5 0.5
+		tcMod scroll 0.011 0.009
+		tcMod turb 0.15 0.35 1 0.025
+	}
+	{
+		map $lightmap
+		blendFunc filter
+	}
+}
+
 
 // simple caustics with a cubemap
 textures/water/bluewaterenv
@@ -122,9 +160,10 @@ textures/water/bluewaterenv
 	surfaceparm nonsolid
 	surfaceparm trans
 	surfaceparm water
+	surfaceparm nolightmap
 	cull disable
-	tessSize 32
-	deformVertexes wave 64 sin 0.25 0.25 0 0.5 
+	tessSize 128
+	deformVertexes wave 128 sin 0.25 0.75 0 0.5 
 	qer_trans 0.5
 	q3map_globaltexture
 	
@@ -165,9 +204,10 @@ textures/water/nateswater
 	surfaceparm nonsolid
 	surfaceparm trans
 	surfaceparm water
+	surfaceparm nolightmap
 	cull disable
 	tessSize 32
-	deformVertexes wave 64 sin 0.25 0.25 0 0.5 
+	deformVertexes wave 32 sin 0.25 0.75 0 0.5 
 	qer_trans 0.5
 	q3map_globaltexture
 	
