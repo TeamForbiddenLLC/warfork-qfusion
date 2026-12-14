@@ -1203,6 +1203,7 @@ static bool BOT_DMclass_FireWeapon( edict_t *self, usercmd_t *ucmd )
 	vec3_t target;
 	int weapon, i;
 	float wfac;
+	float aim_skill;
 	vec3_t fire_origin;
 	trace_t	trace;
 	bool continuous_fire = false;
@@ -1286,7 +1287,10 @@ static bool BOT_DMclass_FireWeapon( edict_t *self, usercmd_t *ucmd )
 			wfac = WFAC_GENERIC_INSTANT;
 	}
 
-	wfac = 25 + wfac * ( 1.0f - self->ai->pers.skillLevel );
+	// aim error only: floor the skill used here so sv_skilllevel 0
+	// bots are not much worse than level 1 (other skill uses unchanged)
+	aim_skill = self->ai->pers.skillLevel < 0.33f ? 0.33f : self->ai->pers.skillLevel;
+	wfac = 25 + wfac * ( 1.0f - aim_skill );
 
 	// look to target
 	VectorSubtract( target, fire_origin, self->ai->move_vector );
