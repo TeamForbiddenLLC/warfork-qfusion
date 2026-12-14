@@ -79,7 +79,7 @@ extern cvar_t *sv_botpersonality;
 #define	AI_STEPSIZE	STEPSIZE    // 18
 #define AI_JUMPABLE_HEIGHT		50
 #define AI_JUMPABLE_DISTANCE	360
-#define AI_JUMPABLE_DOWNWARD_RATIO	0.75f	// extra horizontal reach per unit the destination is lower
+#define AI_JUMPABLE_DOWNWARD_RATIO	0.5f	// extra horizontal reach per unit the destination is lower
 #define AI_JUMPABLE_DOWNWARD_RANGE	128		// maximum extra horizontal reach for downhill jumps
 #define AI_JUMPABLE_DOWNWARD_HEIGHT	400		// maximum drop allowed on a downhill jump link
 #define AI_WATERJUMP_HEIGHT		24
@@ -266,6 +266,7 @@ typedef struct ai_handle_s
 	ai_type	type;
 
 	unsigned int state_combat_timeout;
+	bool aimed_at_enemy;
 
 	// movement
 	vec3_t move_vector;

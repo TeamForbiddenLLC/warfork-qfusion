@@ -904,17 +904,29 @@ void BOT_DMclass_CombatMovement( edict_t *self, usercmd_t *ucmd )
 			}
 	}
 
-	if( !rocket && ( self->health < 25 || ( dist >= 500 && c < 0.2 ) || ( dist >= 1000 && c < 0.5 ) ) )
-	{
-		BOT_DMclass_Move( self, ucmd );
-	}
-
 	if( !self->ai->camp_item )
 	{
 		ucmd->forwardmove = self->ai->combatmovepushes[0];
 	}
 	ucmd->sidemove = self->ai->combatmovepushes[1];
 	ucmd->upmove = self->ai->combatmovepushes[2];
+
+	// FireWeapon is the only combat steering, and it may not have run
+	// (weapon quality gate, firerate/shot check) while the combat
+	// timeout from a previous frame is still active. Keep tracking
+	// the enemy ourselves instead of strafing with stale aim.
+	if( self->enemy && !self->ai->aimed_at_enemy )
+	{
+		int i;
+		vec3_t target;
+
+		for( i = 0; i < 3; i++ )
+			target[i] = self->enemy->s.origin[i] + ( 0.5f * ( self->enemy->r.maxs[i] + self->enemy->r.mins[i] ) );
+
+		VectorSubtract( target, self->s.origin, self->ai->move_vector );
+		self->ai->move_vector[2] -= self->viewheight;
+		AI_ChangeAngle( self );
+	}
 }
 
 
@@ -1299,7 +1311,7 @@ static bool BOT_DMclass_FireWeapon( edict_t *self, usercmd_t *ucmd )
 				self->r.client->ps.weaponState == WEAPON_STATE_REFIRE ||
 				self->r.client->ps.weaponState == WEAPON_STATE_REFIRESTRONG )
 			{
-				if( (self->s.weapon == WEAP_LASERGUN) || (self->s.weapon == WEAP_PLASMAGUN) ) {
+				if( (self->s.weapon == WEAP_LASERGUN) || (self->s.weapon == WEAP_PLASMAGUN) || (self->s.weapon == WEAP_MACHINEGUN) ) {
 					target[0] += sinf( (float)level.time/100.0) * wfac;
 					target[1] += cosf( (float)level.time/100.0) * wfac;
 				}
@@ -1314,6 +1326,7 @@ static bool BOT_DMclass_FireWeapon( edict_t *self, usercmd_t *ucmd )
 
 	//update angles
 	VectorSubtract( target, fire_origin, self->ai->move_vector );
+	self->ai->aimed_at_enemy = true;
 	AI_ChangeAngle( self );
 
 	if( nav.debugMode && bot_showcombat->integer )
@@ -1686,6 +1699,8 @@ static void BOT_DMclass_RunFrame( edict_t *self )
 	usercmd_t ucmd;
 	float weapon_quality;
 	bool inhibitCombat = false;
+	bool combat_aim;
+	float saved_yaw_speed;
 	int i;
 
 	if( G_ISGHOSTING( self ) )
@@ -1713,6 +1728,14 @@ static void BOT_DMclass_RunFrame( edict_t *self )
 
 		inhibitCombat = ( AI_CurrentLinkType( self ) & (LINK_JUMPPAD|LINK_JUMP|LINK_ROCKETJUMP) ) != 0 ? true : false;
 
+		saved_yaw_speed = self->yaw_speed; // We highjack the yaw speed to add a penalty while in combat
+		combat_aim = !inhibitCombat && self->enemy && ( weapon_quality >= 0.3 || self->ai->state_combat_timeout > level.time );
+
+		if( combat_aim )
+			self->yaw_speed *= ( 1.0f - 0.20f * self->ai->pers.skillLevel );
+
+		self->ai->aimed_at_enemy = false;
+
 		if( self->enemy && weapon_quality >= 0.3 && !inhibitCombat ) // don't fight with bad weapons
 		{
 			if( BOT_DMclass_FireWeapon( self, &ucmd ) )
@@ -1725,9 +1748,11 @@ static void BOT_DMclass_RunFrame( edict_t *self )
 		if( self->ai->state_combat_timeout > level.time )
 		{
 			BOT_DMclass_CombatMovement( self, &ucmd );
+			self->yaw_speed = saved_yaw_speed;   // restore yaw speed
 		}
 		else
 		{
+			self->yaw_speed = saved_yaw_speed;   // restore yaw speed
 			BOT_DMclass_Move( self, &ucmd );
 		}
 
