@@ -28,7 +28,7 @@ bool AI_DropNodeOriginToFloor( vec3_t origin, edict_t *passent )
 {
 	trace_t	trace;
 
-	G_Trace( &trace, origin, tv( item_box_mins[0], item_box_mins[1], 0 ), tv( item_box_maxs[0], item_box_maxs[1], 0 ), tv( origin[0], origin[1], world->r.mins[2] ), passent, MASK_NODESOLID );
+	G_Trace( &trace, origin, tv( item_box_mins[0], item_box_mins[1], 0 ), tv( item_box_maxs[0], item_box_maxs[1], 0 ), tv( origin[0], origin[1], world->r.mins[2] ), passent, ( MASK_NODESOLID & ~CONTENTS_DONOTENTER ) );
 	if( trace.startsolid )
 		return false;
 
