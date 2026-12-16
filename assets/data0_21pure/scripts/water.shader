@@ -118,6 +118,40 @@ textures/water/watergoo_vcolor
 }
 
 
+textures/water/bluewaterflat2
+{
+	qer_editorimage textures/world/water/nateswater.tga
+	surfaceparm nonsolid
+	surfaceparm trans
+	surfaceparm water
+	cull disable
+	tessSize 512 // tessSize forces the surfaces from different brushes to be merged.
+	qer_trans 0.5
+	q3map_globaltexture
+	
+	{
+		map textures/world/water/nateswater.tga
+		rgbGen identity
+		tcMod scale -0.4 -0.4
+		tcMod scroll -0.01 -0.012
+		tcMod turb 0.25 0.4 1 0.02
+		blendfunc blend
+	}
+	{
+		map textures/world/water/nateswater.tga
+		blendFunc GL_ONE_MINUS_SRC_ALPHA GL_ONE
+		rgbGen const 0.25 0.25 0.25
+		tcMod scale 0.5 0.5
+		tcMod scroll 0.011 0.009
+		tcMod turb 0.15 0.35 1 0.025
+	}
+	{
+		map $lightmap
+		blendFunc filter
+	}
+}
+
+
 textures/water/bluewaterflat
 {
 	qer_editorimage textures/world/water/nateswater.tga
@@ -126,51 +160,38 @@ textures/water/bluewaterflat
 	surfaceparm water
 	cull disable
 	tessSize 512 // tessSize forces the surfaces from different brushes to be merged.
-	surfaceparm nolightmap
 	qer_trans 0.5
 	q3map_globaltexture
 	
-	{
-		map textures/world/water/nateswater.tga
-		rgbGen identity
-		tcMod scale -0.4 -0.4
-		tcMod scroll -0.01 -0.012
-		tcMod turb 0.25 0.4 1 0.02
-		blendfunc blend
-	}
+//	{
+//		map textures/world/sh/water1 
+//		blendFunc GL_SRC_ALPHA GL_ONE
+//		rgbGen const 0.75 0.75 0.75
+//		rgbgen identity
+//		alphaGen wave distanceramp 0.1 0.3 64 160
+//		tcMod scale 0.15 0.15
+//		tcMod scroll -0.012 -0.009
+//		tcMod stretch sin 1 0.2 0 0.0005
+//		tcMod turb 0.015 0.035 1 0.0025
+//	}
+
 	{
 		map textures/world/water/nateswater.tga
 		blendFunc GL_ONE_MINUS_SRC_ALPHA GL_ONE
-		rgbGen const 0.25 0.25 0.25
+		alphaGen wave distanceramp 1.0 0.5 70 250
 		tcMod scale 0.5 0.5
 		tcMod scroll 0.011 0.009
-		tcMod turb 0.15 0.35 1 0.025
+		tcMod turb 0.15 0.22 1 0.025
 	}
-	{
-		map $lightmap
-		blendFunc filter
-	}
-}
-
-
-// simple caustics with a cubemap
-textures/water/bluewaterenv
-{
-	qer_editorimage textures/world/water/nateswater.tga
-	surfaceparm nonsolid
-	surfaceparm trans
-	surfaceparm water
-	surfaceparm nolightmap
-	cull disable
-	tessSize 128
-	deformVertexes wave 128 sin 0.25 0.75 0 0.5 
-	qer_trans 0.5
-	q3map_globaltexture
 	
 	{
-		map $cubemap
-		alphagen 0.4
-		blendfunc blend
+		map textures/wsw_cave1/ball_blend
+		blendFunc GL_SRC_ALPHA GL_ONE
+		alphaGen wave distanceramp 0.24 0.16 60 150
+		rgbGen const 0.5 0.5 0.5
+		tcMod scale 0.6 0.6
+		tcMod scroll -0.007 -0.001
+		tcMod stretch sin 0.5 -0.2 0.5 0.0005
 	}
 	
 	{
@@ -178,22 +199,17 @@ textures/water/bluewaterenv
 		rgbGen identity
 		tcMod scale -0.4 -0.4
 		tcMod scroll -0.01 -0.012
-		tcMod turb 0.25 0.4 1 0.02
+		tcMod turb 0.2 0.13 1 -0.02
+		alphaGen wave distanceramp 0.75 0.4 80 200
 		blendfunc blend
 	}
-	{
-		map textures/world/water/nateswater.tga
-		blendFunc GL_ONE_MINUS_SRC_ALPHA GL_ONE
-		rgbGen const 0.25 0.25 0.25
-		tcMod scale 0.5 0.5
-		tcMod scroll 0.011 0.009
-		tcMod turb 0.15 0.35 1 0.025
-	}
+
 	{
 		map $lightmap
 		blendFunc filter
 	}
 }
+
 
 
 // This one should be replaced
@@ -204,7 +220,6 @@ textures/water/nateswater
 	surfaceparm nonsolid
 	surfaceparm trans
 	surfaceparm water
-	surfaceparm nolightmap
 	cull disable
 	tessSize 32
 	deformVertexes wave 32 sin 0.25 0.75 0 0.5 

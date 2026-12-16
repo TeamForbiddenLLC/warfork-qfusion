@@ -4,6 +4,8 @@ textures/terrain/drymud1
 	qer_editorimage textures/terrain/drymud1.png
 	//q3map_deluxe_minangle 30
 	offsetMappingScale 1
+	q3map_bevel_convexwidth 4
+	q3map_bevel_concavewidth 4
 	surfaceparm dust
 
 	{
@@ -14,6 +16,8 @@ textures/terrain/drymud1
 textures/terrain/sand
 {
 	qer_editorimage textures/terrain/sand.png
+	q3map_bevel_convexwidth 4.5
+	q3map_bevel_concavewidth 4
 	offsetMappingScale 2
 	surfaceparm dust
 
@@ -27,7 +31,7 @@ textures/terrain/rocks001_512x512
 {
 	qer_editorimage textures/terrain/rocks001_512x512.png
 	q3map_deluxe_minangle 32
-	q3map_bevel_convexwidth 4
+	q3map_bevel_convexwidth 4.5
 	q3map_bevel_concavewidth 4
 	offsetmappingscale 2
 	surfaceparm dust
@@ -41,7 +45,7 @@ textures/terrain/rocks002_512x512
 {
 	qer_editorimage textures/terrain/rocks002_512x512.png
 	q3map_deluxe_minangle 32
-	q3map_bevel_convexwidth 4
+	q3map_bevel_convexwidth 4.5
 	q3map_bevel_concavewidth 4
 	offsetmappingscale 3
 	surfaceparm dust
