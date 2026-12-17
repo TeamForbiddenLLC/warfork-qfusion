@@ -158,6 +158,43 @@ textures/cha0s_ws/concrete-pit-rows_stripes
 	}
 }
 
+textures/concrete/cement_3
+{
+	qer_editorimage textures/concrete/cement3.png
+	q3map_bevel_convexwidth 2.0
+
+	{
+		material textures/concrete/cement3.png textures/concrete/cement3_norm.png
+	}
+}
+
+textures/concrete/cement_3_stripes
+{
+	qer_editorimage textures/concrete/cement3_stripes.png
+	q3map_bevel_convexwidth 2.0
+
+	{
+		material textures/concrete/cement3_stripes.png textures/concrete/cement3_norm.png
+	}
+}
+
+textures/concrete/cement_floor_lt
+{
+	qer_editorimage textures/concrete/cement3floor.png
+	q3map_bevel_convexwidth 2.0
+
+	{
+		material textures/concrete/cement3floor.png textures/concrete/cement3floor_norm.png
+	}
+}
+
+
+
+
+
+
+
+
 // refly bricks
 textures/bricks_vertex/vertex_redbricks_base_01
 {	

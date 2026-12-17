@@ -234,4 +234,32 @@ textures/concrete/plasterred01
 	}
 }
 
+textures/concrete/cement3
+{
+	qer_editorimage textures/concrete/cement3.png
+	q3map_bevel_convexwidth 2.0
 
+	{
+		material textures/concrete/cement3.png textures/concrete/cement3_norm.png
+	}
+}
+
+textures/concrete/cement3_stripes
+{
+	qer_editorimage textures/concrete/cement3_stripes.png
+	q3map_bevel_convexwidth 2.0
+
+	{
+		material textures/concrete/cement3_stripes.png textures/concrete/cement3_norm.png
+	}
+}
+
+textures/concrete/cement3floor
+{
+	qer_editorimage textures/concrete/cement3floor.png
+	q3map_bevel_convexwidth 2.0
+
+	{
+		material textures/concrete/cement3floor.png textures/concrete/cement3floor_norm.png
+	}
+}
