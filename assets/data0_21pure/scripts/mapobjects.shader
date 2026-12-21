@@ -627,6 +627,39 @@ models/mapobjects/crates/container_green_trans
 	}
 }
 
+models/mapobjects/crates/metalcrates/albedo
+{
+	qer_editorimage models/mapobjects/crates/metalcrates/albedo
+	//q3map_maxsamplesize 4
+	//q3map_minsmooth 1.5
+	glossExponent 80
+	//glossIntensity 0.75
+
+	{
+		material models/mapobjects/crates/metalcrates/albedo
+	}
+}
+
+
+models/mapobjects/crates/metalcrates/albedovc
+{
+	qer_editorimage models/mapobjects/crates/metalcrates/albedovc
+	//q3map_maxsamplesize 4
+	//q3map_minsmooth 1.5
+	glossExponent 100
+	glossIntensity 0.5
+	q3map_vertexcolor 0.858824 0.619608 0.203922
+
+	{
+		material models/mapobjects/crates/metalcrates/albedo models/mapobjects/crates/metalcrates/albedo_norm  models/mapobjects/crates/metalcrates/albedo_gloss 
+	}
+	{
+		material models/mapobjects/industrial/crates/albedo_color models/mapobjects/crates/metalcrates/albedo_norm  models/mapobjects/crates/metalcrates/albedo_gloss 
+		rgbgen vertex
+		blendfunc blend
+	}
+}
+
 //==================================================
 
 models/mapobjects/decor_misc/aircondition_01
