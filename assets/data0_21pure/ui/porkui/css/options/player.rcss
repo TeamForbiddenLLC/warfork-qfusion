@@ -33,3 +33,12 @@ tabset tab {
 #crosshair-strong, #crosshair-strong-white {
 	left: 32dp;
 }
+
+.player-color-row { display: block; }
+
+#model-color { width: 100%; }
+
+#model-color-random {
+	display: block;
+	width: 100%;
+}

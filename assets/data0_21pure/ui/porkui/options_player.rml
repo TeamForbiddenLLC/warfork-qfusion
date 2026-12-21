@@ -116,7 +116,8 @@
 			ModelSetup setup( "model-view", "model-skin", "model-color", "model", "skin", "color", false );
 			setup.InitializeModelSetup( @body );
 
-			mSetup = setup;	
+			mSetup = setup;
+			mSetup.RandomizeColors( @body );
 
 			//==== HUD ====
 			checkHUDTouchSupport();
@@ -243,16 +244,12 @@
 							</modelview>
 						</div>
 
-						<colorselector id="model-color" cvar="color" onclick="mSetup.SetColor(self);">
-							<color rgb="#910000" /> <color rgb="#ff462d" />
-							<color rgb="#963f00" /> <color rgb="#ff6a00" />
-							<color rgb="#ffff00" /> <color rgb="#00ff46" />
-							<color rgb="#008000" /> <color rgb="#00ffff" />
-							<color rgb="#0050a6" /> <color rgb="#0000ff" />
-							<color rgb="#5b00b5" /> <color rgb="#ff00ff" />
-							<color rgb="#ff87f7" /> <color rgb="#5e5e5e" />
-							<color rgb="#ffffff" /> <color />
-						</colorselector>
+						<div class="player-color-row">
+							<colorselector id="model-color" cvar="color" onclick="mSetup.SetColor(self);">
+								<color />
+							</colorselector>
+							<button id="model-color-random" onclick="mSetup.RandomizeColors(self);">Random palette</button>
+						</div>
 						<br/>
 
 						<div id="nameclan"/>

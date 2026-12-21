@@ -535,6 +535,9 @@ msgstr "Išsaugoti pakeitimus"
 msgid "Cancel"
 msgstr "Atšaukti"
 
+msgid "Random palette"
+msgstr "Atsitiktinė paletė"
+
 msgid "Model"
 msgstr "Modelis"
 

@@ -542,6 +542,9 @@ msgstr "Guardar los cambios"
 msgid "Cancel"
 msgstr "Cancelar"
 
+msgid "Random palette"
+msgstr "Paleta aleatoria"
+
 msgid "Model"
 msgstr "Modelo"
 

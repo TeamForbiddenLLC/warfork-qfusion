@@ -528,6 +528,9 @@ msgstr "Lưu thay đổi"
 msgid "Cancel"
 msgstr "Hủy"
 
+msgid "Random palette"
+msgstr "Bảng màu ngẫu nhiên"
+
 msgid "Model"
 msgstr "Mô Hình"
 

@@ -537,6 +537,9 @@ msgstr "Запамети промени"
 msgid "Cancel"
 msgstr "Откажи"
 
+msgid "Random palette"
+msgstr "Случайна палитра"
+
 msgid "Model"
 msgstr "Модел"
 

@@ -511,6 +511,9 @@ msgstr "Salvează"
 msgid "Cancel"
 msgstr "Renunţă"
 
+msgid "Random palette"
+msgstr "Paletă aleatorie"
+
 msgid "Model"
 msgstr "Model"
 

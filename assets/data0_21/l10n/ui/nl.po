@@ -514,6 +514,9 @@ msgstr "Veranderingen opslaan"
 msgid "Cancel"
 msgstr "Annuleren"
 
+msgid "Random palette"
+msgstr "Willekeurige palet"
+
 msgid "Model"
 msgstr ""
 

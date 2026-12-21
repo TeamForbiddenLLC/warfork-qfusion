@@ -32,18 +32,21 @@
 								false );
 			alpha.InitializeModelSetup( @body );
 			alphaModel = alpha;
+			alpha.RandomizeColors( @body );
 			
 			ModelSetup beta( "beta-model-view", "beta-model-skin", "beta-model-color",
 			                 "cg_teamBETAmodel", "cg_teamBETAskin", "cg_teamBETAcolor",
 							false );
 			beta.InitializeModelSetup( @body );
 			betaModel = beta;
+			beta.RandomizeColors( @body );
 			
 			ModelSetup players( "players-model-view", "players-model-skin", "players-model-color", 
 			                    "cg_teamPLAYERSmodel", "cg_teamPLAYERSskin", "cg_teamPLAYERScolor",
 								false );
 			players.InitializeModelSetup( @body );
-			playersModel = players;	
+			playersModel = players;
+			players.RandomizeColors( @body );	
 
 			@fullbrightAlpha = body.getElementById( 'fullbright-alpha' );
 			@fullbrightBeta = body.getElementById( 'fullbright-beta' );
@@ -127,17 +130,12 @@
 									</div>
 								
 									<div class="team-model">
-										<colorselector id="alpha-model-color" cvar="cg_teamALPHAcolor" onclick="alphaModel.SetColor(self);">
-											<!-- ch : originally meant to be cga palette, but nah -->
-											<color rgb="#910000" /> <color rgb="#ff462d" />
-											<color rgb="#963f00" /> <color rgb="#ff6a00" />
-											<color rgb="#ffff00" /> <color rgb="#00ff46" />
-											<color rgb="#008000" /> <color rgb="#00ffff" />
-											<color rgb="#0050a6" /> <color rgb="#0000ff" />
-											<color rgb="#5b00b5" /> <color rgb="#ff00ff" />
-											<color rgb="#ff87f7" /> <color rgb="#5e5e5e" />
-											<color rgb="#ffffff" /> <color />
-										</colorselector>	
+										<div class="team-color-row">
+											<colorselector id="alpha-model-color" cvar="cg_teamALPHAcolor" onclick="alphaModel.SetColor(self);">
+												<color />
+											</colorselector>
+											<button id="alpha-model-color-random" class="team-color-random" onclick="alphaModel.RandomizeColors(self);">Random palette</button>
+										</div>	
 										<br/>
 
 										<br/><hr class="nicehr"/>
@@ -175,17 +173,12 @@
 									</div>
 								
 									<div class="team-model">
-										<colorselector id="beta-model-color" cvar="cg_teamBETAcolor" onclick="betaModel.SetColor(self);">
-											<!-- ch : originally meant to be cga palette, but nah -->
-											<color rgb="#910000" /> <color rgb="#ff462d" />
-											<color rgb="#963f00" /> <color rgb="#ff6a00" />
-											<color rgb="#ffff00" /> <color rgb="#00ff46" />
-											<color rgb="#008000" /> <color rgb="#00ffff" />
-											<color rgb="#0050a6" /> <color rgb="#0000ff" />
-											<color rgb="#5b00b5" /> <color rgb="#ff00ff" />
-											<color rgb="#ff87f7" /> <color rgb="#5e5e5e" />
-											<color rgb="#ffffff" /> <color />
-										</colorselector>
+										<div class="team-color-row">
+											<colorselector id="beta-model-color" cvar="cg_teamBETAcolor" onclick="betaModel.SetColor(self);">
+												<color />
+											</colorselector>
+											<button id="beta-model-color-random" class="team-color-random" onclick="betaModel.RandomizeColors(self);">Random palette</button>
+										</div>
 										<br/>			
 
 										<br/><hr class="nicehr"/>
@@ -224,17 +217,12 @@
 									</div>
 								
 									<div class="team-model">
-										<colorselector id="players-model-color" cvar="cg_teamPLAYERScolor" onclick="playersModel.SetColor(self);">
-											<!-- ch : originally meant to be cga palette, but nah -->
-											<color rgb="#910000" /> <color rgb="#ff462d" />
-											<color rgb="#963f00" /> <color rgb="#ff6a00" />
-											<color rgb="#ffff00" /> <color rgb="#00ff46" />
-											<color rgb="#008000" /> <color rgb="#00ffff" />
-											<color rgb="#0050a6" /> <color rgb="#0000ff" />
-											<color rgb="#5b00b5" /> <color rgb="#ff00ff" />
-											<color rgb="#ff87f7" /> <color rgb="#5e5e5e" />
-											<color rgb="#ffffff" /> <color />
-										</colorselector>
+										<div class="team-color-row">
+											<colorselector id="players-model-color" cvar="cg_teamPLAYERScolor" onclick="playersModel.SetColor(self);">
+												<color />
+											</colorselector>
+											<button id="players-model-color-random" class="team-color-random" onclick="playersModel.RandomizeColors(self);">Random palette</button>
+										</div>
 										<br/>							
 
 										<br/><hr class="nicehr"/>

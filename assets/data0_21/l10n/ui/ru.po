@@ -611,6 +611,9 @@ msgstr "Сохранить"
 msgid "Cancel"
 msgstr "Отмена"
 
+msgid "Random palette"
+msgstr "Случайная палитра"
+
 msgid "Model"
 msgstr "Модель"
 

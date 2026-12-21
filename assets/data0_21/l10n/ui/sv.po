@@ -514,6 +514,9 @@ msgstr "Spara"
 msgid "Cancel"
 msgstr "Avbryt"
 
+msgid "Random palette"
+msgstr "Slumpmässig palett"
+
 msgid "Model"
 msgstr "Modell"
 

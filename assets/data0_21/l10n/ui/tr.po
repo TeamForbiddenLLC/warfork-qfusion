@@ -533,6 +533,9 @@ msgstr "Uygula"
 msgid "Cancel"
 msgstr "İptal"
 
+msgid "Random palette"
+msgstr "Rastgele palet"
+
 msgid "Model"
 msgstr "Model"
 

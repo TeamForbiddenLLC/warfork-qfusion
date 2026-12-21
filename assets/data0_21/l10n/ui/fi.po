@@ -541,6 +541,9 @@ msgstr "Tallenna muutokset"
 msgid "Cancel"
 msgstr "Peruuta"
 
+msgid "Random palette"
+msgstr "Satunnainen paletti"
+
 msgid "Model"
 msgstr "Hahmo"
 

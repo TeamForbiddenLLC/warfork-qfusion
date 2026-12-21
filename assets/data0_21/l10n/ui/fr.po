@@ -544,6 +544,9 @@ msgstr "Appliquer"
 msgid "Cancel"
 msgstr "Annuler"
 
+msgid "Random palette"
+msgstr "Palette aléatoire"
+
 msgid "Model"
 msgstr "Modèle"
 

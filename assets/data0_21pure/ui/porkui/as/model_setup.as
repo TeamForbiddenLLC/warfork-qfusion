@@ -20,6 +20,41 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 const String DEFAULT_MODEL_SKIN = 'default';
 
+// Same heuristic as BOT_CreateUserinfo() in the game module:
+// random RGB, must pass player-color validation unchanged and
+// have a channel spread of at least 114. Up to 32 tries.
+String RandomBotColorHex()
+{
+	int r = 0, g = 0, b = 0;
+
+	for( int i = 0; i < 32; i++ )
+	{
+		r = int( random() * 255 );
+		g = int( random() * 255 );
+		b = int( random() * 255 );
+
+		bool valid = ( r >= 200 || g >= 200 || b >= 200 ) ||
+			( r + g >= 255 || g + b >= 255 || r + b >= 255 ) ||
+			( r + g + b >= 384 );
+
+		int mx = r;
+		if( g > mx ) mx = g;
+		if( b > mx ) mx = b;
+		int mn = r;
+		if( g < mn ) mn = g;
+		if( b < mn ) mn = b;
+
+		if( valid && mx - mn >= 114 )
+			break;
+	}
+
+	String hex = "#";
+	hex += StringUtils::FormatInt( r, '0h', 2 );
+	hex += StringUtils::FormatInt( g, '0h', 2 );
+	hex += StringUtils::FormatInt( b, '0h', 2 );
+	return hex;
+}
+
 /*
 	This class provides to manage the Warsow's Player Setup
 	and the Team Setup section.
@@ -167,7 +202,36 @@ class ModelSetup
 		if( realtime )
 			cColor.set( color );
 	}
-	
+
+	// Regenerate this setup's palette with fresh random colors
+	// (bot heuristic, see RandomBotColorHex), preserving the
+	// currently selected/current color via the custom slot.
+	void RandomizeColors( Element @elem )
+	{
+		Element @root = window.document.body;
+		if( @root == null )
+			return;
+
+		Element @selectorElem = root.getElementById( colorId );
+		if( @selectorElem == null )
+			return;
+		ElementFormControl @selector = selectorElem;
+
+		String current = selector.value;
+		if( current.length() == 0 )
+			current = cColor.string;
+
+		String rml = '';
+		for( int i = 0; i < 15; i++ )
+			rml += '<color rgb="' + RandomBotColorHex() + '" /> ';
+		rml += '<color />';
+
+		selectorElem.setInnerRML( rml );
+		selector.value = current;
+
+		SetColor( @root );
+	}
+
 	void SelectPrevModel( Element @elem )
 	{
 		if( currentModel == 0 )

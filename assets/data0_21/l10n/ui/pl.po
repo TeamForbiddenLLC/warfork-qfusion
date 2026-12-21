@@ -537,6 +537,9 @@ msgstr "Zapisz"
 msgid "Cancel"
 msgstr "Anuluj"
 
+msgid "Random palette"
+msgstr "Losowa paleta"
+
 msgid "Model"
 msgstr "Model"
 

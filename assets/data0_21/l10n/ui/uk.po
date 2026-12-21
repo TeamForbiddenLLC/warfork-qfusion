@@ -538,6 +538,9 @@ msgstr "Зберегти"
 msgid "Cancel"
 msgstr "Відмінити"
 
+msgid "Random palette"
+msgstr "Випадкова палітра"
+
 msgid "Model"
 msgstr "Модель"
 

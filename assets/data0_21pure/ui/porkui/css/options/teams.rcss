@@ -22,3 +22,12 @@ tabset tab {
 #team h4 { 
 	margin-left: 15%;
 }
+
+.team-color-row { display: block; }
+
+#alpha-model-color, #beta-model-color, #players-model-color { width: 100%; }
+
+.team-color-random {
+	display: block;
+	width: 100%;
+}

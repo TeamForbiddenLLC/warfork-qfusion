@@ -511,6 +511,9 @@ msgstr "Alkalmaz"
 msgid "Cancel"
 msgstr "Mégse"
 
+msgid "Random palette"
+msgstr "Véletlenszerű paletta"
+
 msgid "Model"
 msgstr "Modell"
 
