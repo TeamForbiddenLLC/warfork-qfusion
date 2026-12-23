@@ -34,6 +34,160 @@ float s_attenuation_refdistance = 0;
 
 static bool snd_shutdown_bug = false;
 
+// ALC_SOFT_loopback offline rendering for demoavi audio capture
+static bool s_loopback_active = false;
+static int s_loopback_rate = 48000;
+static bool s_avi_active = false;
+static int s_avi_file = 0;
+static uint32_t s_avi_bytes_written = 0;
+static double s_avi_sample_remainder = 0.0;
+
+/*
+* S_LoopbackActive
+*/
+bool S_LoopbackActive( void )
+{
+	return s_loopback_active;
+}
+
+/*
+* S_InitLoopbackDevice
+*
+* Opens an ALC_SOFT_loopback device so that mixed output is only produced
+* on demand via alcRenderSamplesSOFT (offline demoavi capture). Nothing is
+* sent to an audio device in this mode.
+*/
+static bool S_InitLoopbackDevice( void )
+{
+	int rate;
+
+	if( !QAL_InitLoopback() )
+	{
+		Com_Printf( "OpenAL ALC_SOFT_loopback extension is not available; falling back to normal device (cl_demoavi_audio will be unavailable).\n" );
+		return false;
+	}
+
+	alDevice = qalcLoopbackOpenDeviceSOFT( NULL );
+	if( !alDevice )
+	{
+		Com_Printf( "OpenAL ALC_SOFT_loopback failed to open loopback device; falling back to normal device.\n" );
+		return false;
+	}
+
+	rate = 48000;
+	if( !qalcIsRenderFormatSupportedSOFT( alDevice, rate, ALC_STEREO_SOFT, ALC_SHORT_SOFT ) )
+		rate = 44100;
+
+	if( qalcIsRenderFormatSupportedSOFT( alDevice, rate, ALC_STEREO_SOFT, ALC_SHORT_SOFT ) )
+	{
+		ALCint attrs[] = {
+			ALC_FORMAT_CHANNELS_SOFT, ALC_STEREO_SOFT,
+			ALC_FORMAT_TYPE_SOFT, ALC_SHORT_SOFT,
+			ALC_FREQUENCY, rate,
+			0
+		};
+
+		alContext = qalcCreateContext( alDevice, attrs );
+		if( alContext )
+		{
+			s_loopback_active = true;
+			s_loopback_rate = rate;
+			return true;
+		}
+	}
+
+	qalcCloseDevice( alDevice );
+	alDevice = NULL;
+	Com_Printf( "OpenAL ALC_SOFT_loopback failed to create loopback context; falling back to normal device.\n" );
+	return false;
+}
+
+static void S_AviWriteLE16( uint8_t *dst, uint16_t val )
+{
+	dst[0] = (uint8_t)( val & 0xff );
+	dst[1] = (uint8_t)( ( val >> 8 ) & 0xff );
+}
+
+static void S_AviWriteLE32( uint8_t *dst, uint32_t val )
+{
+	dst[0] = (uint8_t)( val & 0xff );
+	dst[1] = (uint8_t)( ( val >> 8 ) & 0xff );
+	dst[2] = (uint8_t)( ( val >> 16 ) & 0xff );
+	dst[3] = (uint8_t)( ( val >> 24 ) & 0xff );
+}
+
+/*
+* S_AviWriteWavHeader
+*
+* 44-byte canonical PCM WAVE header: 16-bit signed little-endian stereo.
+*/
+static void S_AviWriteWavHeader( int file, uint32_t sampleRate, uint32_t dataBytes )
+{
+	uint8_t hdr[44];
+	const uint16_t channels = 2;
+	const uint16_t bitsPerSample = 16;
+	const uint16_t blockAlign = channels * ( bitsPerSample / 8 );
+	const uint32_t byteRate = sampleRate * blockAlign;
+	const uint32_t riffSize = 36u + dataBytes;
+
+	memcpy( hdr + 0, "RIFF", 4 );
+	S_AviWriteLE32( hdr + 4, riffSize );
+	memcpy( hdr + 8, "WAVE", 4 );
+	memcpy( hdr + 12, "fmt ", 4 );
+	S_AviWriteLE32( hdr + 16, 16u );
+	S_AviWriteLE16( hdr + 20, 1u ); // PCM
+	S_AviWriteLE16( hdr + 22, channels );
+	S_AviWriteLE32( hdr + 24, sampleRate );
+	S_AviWriteLE32( hdr + 28, byteRate );
+	S_AviWriteLE16( hdr + 32, blockAlign );
+	S_AviWriteLE16( hdr + 34, bitsPerSample );
+	memcpy( hdr + 36, "data", 4 );
+	S_AviWriteLE32( hdr + 40, dataBytes );
+
+	trap_FS_Write( hdr, sizeof( hdr ), file );
+}
+
+/*
+* S_AviRenderFrame
+*
+* Renders exactly one demoavi frame worth of loopback audio into the WAV.
+* frameMsec is the output (video) duration of the frame, computed on the
+* main thread by SF_Update, so the WAV stays sample-locked to written frames.
+*/
+static void S_AviRenderFrame( unsigned frameMsec )
+{
+	int samplesToRender;
+	int16_t pcmBuf[1024 * 2];
+
+	if( !s_avi_active || !s_loopback_active || !alDevice || !qalcRenderSamplesSOFT || !s_avi_file )
+		return;
+
+	// accumulate fractional samples so any rate / frame duration stays drift-free
+	s_avi_sample_remainder += ( (double)s_loopback_rate * (double)frameMsec ) / 1000.0;
+	samplesToRender = (int)floor( s_avi_sample_remainder );
+	s_avi_sample_remainder -= (double)samplesToRender;
+
+	while( samplesToRender > 0 )
+	{
+		int chunk = samplesToRender > 1024 ? 1024 : samplesToRender;
+		uint32_t bytes = (uint32_t)( chunk * 2 * sizeof( int16_t ) );
+
+		qalcRenderSamplesSOFT( alDevice, pcmBuf, chunk );
+
+		if( s_avi_bytes_written > 0xFFFFFFFFu - 36u - bytes )
+		{
+			Com_Printf( "OpenAL demoavi WAV reached 4 GiB RIFF limit; finalizing avi/avi.wav.\n" );
+			S_StopAviDemo();
+			return;
+		}
+
+		trap_FS_Write( pcmBuf, bytes, s_avi_file );
+		s_avi_bytes_written += bytes;
+
+		samplesToRender -= chunk;
+	}
+}
+
 /*
 * Commands
 */
@@ -137,15 +291,25 @@ const char *S_ErrorMessage( ALenum error )
 */
 static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 {
-	int numDevices;
+	int numDevices = 0;
 	int userDeviceNum = -1;
-	char *devices, *defaultDevice;
+	char *devices, *defaultDevice = NULL;
 	cvar_t *s_openAL_device;
 
 	alDevice = NULL;
 	alContext = NULL;
 
 	s_last_update_time = 0;
+
+	s_loopback_active = false;
+	s_loopback_rate = 48000;
+	s_avi_active = false;
+	s_avi_file = 0;
+	s_avi_bytes_written = 0;
+	s_avi_sample_remainder = 0.0;
+
+	if( s_openAL_loopback && s_openAL_loopback->integer && S_InitLoopbackDevice() )
+		goto context_created;
 
 	// get system default device identifier
 	defaultDevice = ( char * )qalcGetString( NULL, ALC_DEFAULT_DEVICE_SPECIFIER );
@@ -208,6 +372,8 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 		Com_Printf( "Failed to create context\n" );
 		return false;
 	}
+
+context_created:
 	qalcMakeContextCurrent( alContext );
 
 	if( verbose )
@@ -232,6 +398,8 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 		}
 
 		Com_Printf( "  Device:     %s\n", qalcGetString( alDevice, ALC_DEVICE_SPECIFIER ) );
+		if( s_loopback_active )
+			Com_Printf( "  Loopback:   %i Hz, stereo, 16-bit (demoavi capture only, no audible output)\n", s_loopback_rate );
 		Com_Printf( "  Vendor:     %s\n", qalGetString( AL_VENDOR ) );
 		Com_Printf( "  Version:    %s\n", qalGetString( AL_VERSION ) );
 		Com_Printf( "  Renderer:   %s\n", qalGetString( AL_RENDERER ) );
@@ -272,6 +440,9 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 */
 static void S_Shutdown( bool verbose )
 {
+	// never leave a headerless WAV behind on quit / s_restart
+	S_StopAviDemo();
+
 	S_StopStreams();
 	S_LockBackgroundTrack( false );
 	S_StopBackgroundTrack();
@@ -293,6 +464,9 @@ static void S_Shutdown( bool verbose )
 		qalcCloseDevice( alDevice );
 		alDevice = NULL;
 	}
+
+	s_loopback_active = false;
+	QAL_ShutdownLoopback();
 }
 
 /*
@@ -417,6 +591,26 @@ void S_Activate( bool activate )
 */
 void S_BeginAviDemo( void )
 {
+	if( s_avi_active )
+		return;
+
+	if( !s_loopback_active || !alDevice || !qalcRenderSamplesSOFT )
+	{
+		Com_Printf( "OpenAL demoavi audio requires s_openAL_loopback 1 (followed by s_restart).\n" );
+		return;
+	}
+
+	if( trap_FS_FOpenFile( "avi/avi.wav", &s_avi_file, FS_WRITE ) == -1 || !s_avi_file )
+	{
+		Com_Printf( "S_BeginAviDemo: failed to open avi/avi.wav for writing\n" );
+		s_avi_file = 0;
+		return;
+	}
+
+	s_avi_bytes_written = 0;
+	s_avi_sample_remainder = 0.0;
+	S_AviWriteWavHeader( s_avi_file, (uint32_t)s_loopback_rate, 0 );
+	s_avi_active = true;
 }
 
 /*
@@ -424,6 +618,23 @@ void S_BeginAviDemo( void )
 */
 void S_StopAviDemo( void )
 {
+	if( !s_avi_active )
+		return;
+
+	if( s_avi_file )
+	{
+		// rewrite the header with the final RIFF / data chunk sizes
+		trap_FS_Flush( s_avi_file );
+		if( trap_FS_Seek( s_avi_file, 0, FS_SEEK_SET ) == 0 )
+			S_AviWriteWavHeader( s_avi_file, (uint32_t)s_loopback_rate, s_avi_bytes_written );
+		trap_FS_Flush( s_avi_file );
+		trap_FS_FCloseFile( s_avi_file );
+		s_avi_file = 0;
+	}
+
+	s_avi_active = false;
+	s_avi_bytes_written = 0;
+	s_avi_sample_remainder = 0.0;
 }
 
 // =====================================================================
@@ -516,6 +727,12 @@ static unsigned S_HandleSetListernerCmd( const sndCmdSetListener_t *cmd )
 	//Com_Printf("S_HandleSetListernerCmd\n");
 	S_SetListener( cmd->origin, cmd->velocity, cmd->axis );
 	S_UpdateSources();
+	if( s_avi_active && cmd->avidump )
+	{
+		// step the mixer on the demo-frame cadence instead of wall-clock time
+		S_Update();
+		S_AviRenderFrame( cmd->avimsec );
+	}
 	return sizeof( *cmd );
 }
 
@@ -764,9 +981,21 @@ static int S_EnqueuedCmdsWaiter( sndCmdPipe_t *queue, pipeCmdHandler_t *cmdHandl
 		return read;
 	}
 
-	if( timeout || now >= s_last_update_time + UPDATE_MSEC ) {
+	// while capturing demoavi audio, updates are driven by S_HandleSetListernerCmd
+	if( !s_avi_active && ( timeout || now >= s_last_update_time + UPDATE_MSEC ) ) {
 		s_last_update_time = now;
 		S_Update();
+
+		// outside of capture, advance the loopback clock so sources progress
+		if( s_loopback_active && alDevice && qalcRenderSamplesSOFT ) {
+			int16_t discard[480 * 2];
+			ALCsizei remaining = ( s_loopback_rate * UPDATE_MSEC ) / 1000;
+			while( remaining > 0 ) {
+				ALCsizei chunk = remaining > 480 ? 480 : remaining;
+				qalcRenderSamplesSOFT( alDevice, discard, chunk );
+				remaining -= chunk;
+			}
+		}
 	}
 
 	return read;
