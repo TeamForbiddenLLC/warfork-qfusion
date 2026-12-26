@@ -79,6 +79,7 @@ cvar_t *cg_zoomfov;
 cvar_t *cg_movementStyle;
 cvar_t *cg_noAutohop;
 cvar_t *cg_predictLaserBeam;
+cvar_t *cg_predictBulletImpacts;
 cvar_t *cg_voiceChats;
 cvar_t *cg_shadows;
 cvar_t *cg_showSelfShadow;
@@ -808,6 +809,7 @@ static void CG_RegisterVariables( void )
 	cg_particles =		trap_Cvar_Get( "cg_particles", "1", CVAR_ARCHIVE );
 	cg_showhelp =		trap_Cvar_Get( "cg_showhelp", "1", CVAR_ARCHIVE );
 	cg_predictLaserBeam =	trap_Cvar_Get( "cg_predictLaserBeam", "1", CVAR_ARCHIVE );
+	cg_predictBulletImpacts = trap_Cvar_Get( "cg_predictBulletImpacts", "1", CVAR_ARCHIVE );
 	cg_showSelfShadow =	trap_Cvar_Get( "cg_showSelfShadow", "0", CVAR_ARCHIVE );
 	// same cvars the renderer registers; matching defaults keep order irrelevant
 	r_shadows_drawdistance =	trap_Cvar_Get( "r_shadows_drawdistance", "1792", CVAR_ARCHIVE );

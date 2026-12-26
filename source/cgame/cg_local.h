@@ -920,6 +920,7 @@ extern cvar_t *cg_noAutohop;
 extern cvar_t *cg_particles;
 extern cvar_t *cg_showhelp;
 extern cvar_t *cg_predictLaserBeam;
+extern cvar_t *cg_predictBulletImpacts;
 extern cvar_t *cg_voiceChats;
 // cg_shadows modes, lowest to highest quality
 typedef enum

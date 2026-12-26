@@ -623,8 +623,9 @@ static void CG_BulletImpact( trace_t *tr )
 	if( cg_particles->integer && (tr->surfFlags & SURF_DUST) )
 		CG_ParticleEffect( tr->endpos, tr->plane.normal, 0.30f, 0.30f, 0.25f, 1 );
 
-	// spawn decal
-	CG_SpawnDecal( tr->endpos, tr->plane.normal, random()*360, 8, 1, 1, 1, 1, 8, 1, false, CG_MediaShader( cgs.media.shaderBulletMark ) );
+	// spawn decal (world hits only; player hits spawn the model only)
+	if( !( tr->ent > 0 && cg_entities[tr->ent].current.type == ET_PLAYER ) )
+		CG_SpawnDecal( tr->endpos, tr->plane.normal, random()*360, 8, 1, 1, 1, 1, 8, 1, false, CG_MediaShader( cgs.media.shaderBulletMark ) );
 }
 
 static void CG_Event_FireMachinegun( vec3_t origin, vec3_t dir, int weapon, int firemode, int seed, int owner )

@@ -420,11 +420,28 @@ void CG_BulletExplosion( const vec3_t pos, const vec_t *dir, const trace_t *trac
 
 	VecToAngles( local_dir, angles );
 
+	// Predicted bullet impacts on players are suppressed by default.
+	// With cg_predictBulletImpacts, impacts on other players are
+	// allowed through; the viewer player is still filtered.
 	if( tr->ent > 0 && cg_entities[tr->ent].current.type == ET_PLAYER )
 	{
+		if( !cg_predictBulletImpacts->integer || ISVIEWERENTITY( tr->ent ) )
+			return;
+
+		// player hit: spawn the explosion model only (no smoke/decal).
+		// local_dir is the trace plane normal (the player hull is a box
+		// brush, so this is the hit face's axis normal, yaw-rotated).
+		le = CG_AllocModel( LE_ALPHA_FADE, pos, angles, 3, //3 frames for weak
+			1, 1, 1, 1, //full white no inducted alpha
+			0, 0, 0, 0, //dlight
+			CG_MediaModel( cgs.media.modBulletExplode ),
+			NULL );
+		le->ent.rotation = rand() % 360;
+		le->ent.scale = 1.0f;
 		return;
 	}
-	else if ( tr->surfFlags & SURF_FLESH || ( tr->ent > 0 && cg_entities[tr->ent].current.type == ET_CORPSE ) )
+
+	if ( tr->surfFlags & SURF_FLESH || ( tr->ent > 0 && cg_entities[tr->ent].current.type == ET_CORPSE ) )
 	{
 		le = CG_AllocModel( LE_ALPHA_FADE, pos, angles, 3, //3 frames for weak 
                         1, 0, 0, 1, //full white no inducted alpha
