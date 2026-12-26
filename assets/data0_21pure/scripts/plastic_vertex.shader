@@ -55,7 +55,7 @@ textures/plastic_vertex/vertex_grey75
 
 	{
 		rgbgen vertex
-		material textures/plastic/grey75.png $blankbumpimage textures/plastic/grey75_gloss.png
+		material textures/plastic/grey75.png $blankbumpimage textures/plastic/grey_gloss.png
 	}
 }
 
@@ -68,7 +68,7 @@ textures/plastic_vertex/vertex_grey75_nonsolid
 
 	{
 		rgbgen vertex
-		material textures/plastic/grey75.png $blankbumpimage textures/plastic/grey75_gloss.png
+		material textures/plastic/grey75.png $blankbumpimage textures/plastic/grey_gloss.png
 	}
 }
 
