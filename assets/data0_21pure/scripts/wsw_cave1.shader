@@ -143,20 +143,3 @@ textures/wsw_cave1/fog-white
 
 
 
-
-
-textures/wsw_cave1/stairs1
-{
-	qer_editorimage textures/wsw_cave1/stairs1.png
-	surfaceparm nomarks
-	cull none
-	sort alphatest
-
-	{
-		material
-		alphafunc GE128
-		depthwrite
-	}
-}
-
-

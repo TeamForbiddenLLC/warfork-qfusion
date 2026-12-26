@@ -435,6 +435,24 @@ textures/wsw_cave1/scratchedmetal2
 	}
 }
 
+textures/wsw_cave1/stairs1
+{
+	qer_editorimage textures/grates/stairs1
+	qer_alphafunc gequal 0.5
+	surfaceparm trans
+	surfaceparm nomarks
+	surfaceparm alphashadow
+	cull none
+	nopicmip
+	sort alphatest
+
+	{
+		material
+		alphafunc GE128
+		depthwrite
+	}
+}
+
 
 // traffic lines
 textures/decals/trafficline04yellow

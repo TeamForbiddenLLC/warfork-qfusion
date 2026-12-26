@@ -295,3 +295,56 @@ textures/grates/gratehzh
 		depthWrite
 	}
 }
+
+textures/grates/stairs1
+{
+	qer_editorimage textures/grates/stairs1
+	qer_alphafunc gequal 0.5
+	surfaceparm trans
+	surfaceparm nomarks
+	surfaceparm alphashadow
+	cull none
+	nopicmip
+	sort alphatest
+
+	{
+		material
+		alphafunc GE128
+		depthwrite
+	}
+}
+
+textures/grates/stairs1ex
+{
+	qer_editorimage textures/grates/stairs1ex
+	qer_alphafunc gequal 0.5
+	surfaceparm trans
+	surfaceparm nomarks
+	surfaceparm alphashadow
+	cull none
+	nopicmip
+	sort alphatest
+
+	{
+		material
+		alphafunc GE128
+		depthwrite
+	}
+}
+
+textures/grates/stairs1exdk
+{
+	qer_alphafunc gequal 0.5
+	qer_editorimage textures/grates/stairs1exdk.tga
+	surfaceparm trans
+	surfaceparm nomarks
+	surfaceparm alphashadow
+	cull none
+	nopicmip
+
+	{
+		material textures/grates/stairs1exdk textures/grates/stairs1ex_norm textures/grates/stairs1ex_gloss
+		alphafunc GE128
+		depthWrite
+	}
+}
