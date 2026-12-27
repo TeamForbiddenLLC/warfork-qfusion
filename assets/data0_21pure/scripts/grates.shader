@@ -332,18 +332,20 @@ textures/grates/stairs1ex
 	}
 }
 
-textures/grates/stairs1exdk
+textures/grates/stairs1ex_vc
 {
 	qer_alphafunc gequal 0.5
-	qer_editorimage textures/grates/stairs1exdk.tga
+	qer_editorimage textures/grates/stairs1ex_vc.tga
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
+	q3map_vertexcolor 0.243137 0.25098 0.254902
 	cull none
 	nopicmip
 
 	{
-		material textures/grates/stairs1exdk textures/grates/stairs1ex_norm textures/grates/stairs1ex_gloss
+		material textures/grates/stairs1ex_vc textures/grates/stairs1ex_norm textures/grates/stairs1ex_gloss
+		rgbgen vertex
 		alphafunc GE128
 		depthWrite
 	}
