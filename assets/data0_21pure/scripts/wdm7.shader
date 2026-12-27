@@ -12,34 +12,6 @@ textures/wdm7/light_tile
 }
 
 
-textures/wdm7/bounce
-{
-	q3map_lightimage textures/wdm7/cx_ecel_bounce_blend.png
-	qer_editorimage textures/wdm7/cx_ecel_bounce_blend.png
-	surfaceparm nolightmap
-	surfaceparm nodamage
-	surfaceparm nomarks
-	forceoverlays
-	polygonOffset 
-	nopicmip
-	q3map_surfacelight 400
-	{
-		map textures/wdm7/cx_ecel_bounce.png
-		blendfunc filter
-	}
-	{
-		map textures/wdm7/cx_ecel_bounce_blend.png
-		blendfunc add
-		rgbGen wave sin 0.5 0.5 0 1.5 
-	}
-	{
-		clampmap textures/wdm7/cx_ecel_bounce_small.png
-		blendfunc add
-		rgbGen wave square 0.5 0.5 0.25 1.5 
-		tcMod stretch sin 1.2 0.8 0 1.5 
-	}
-}
-
 
 textures/wdm7/oil
 {

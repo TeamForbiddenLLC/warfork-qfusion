@@ -11,12 +11,8 @@ cha0swsw
 
 boqu
 blxbis
-blx
-blx_ca
 baxandall
-blx_grey
 blx_houses
-blx_tech2
 blx_wt3
 blx_wt3_vertex
 factory

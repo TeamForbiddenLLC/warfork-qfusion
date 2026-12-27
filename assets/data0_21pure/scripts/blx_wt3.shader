@@ -55,106 +55,10 @@ textures/blx_wtest3/blx_wt3_surfmetal3
 }
 
 
-textures/blx_wtest3/glow2
-{	
-	nopicmip
-	qer_editorimage textures/blx/blx_glow2.png
-	cull back
-	surfaceparm trans
-	surfaceparm nonsolid
-	surfaceparm nomarks
-	qer_trans 0.5
-	{	
-		map textures/blx/blx_glow2.png
-		blendfunc add
-		tcmod scale 1 0.98
-	}
-}
-
-textures/blx_wtest3/blx_wt3_glow
-{	
-	nopicmip
-	qer_editorimage textures/blx_wtest3/blx_wt3_glow.png
-	polygonOffset 
-	surfaceparm trans
-	surfaceparm nonsolid
-	surfaceparm nomarks
-	qer_trans 0.5
-	{	
-		map textures/blx_wtest3/blx_wt3_glow.png
-		blendfunc add
-	}
-}
 
 
-textures/blx_wtest3/blx_grid2
-{
-	qer_editorimage textures/grates/fence01.png
-	surfaceparm nomarks
-	//surfaceparm	nonsolid
-	surfaceparm alphashadow
-	cull none
-	nopicmip
-	//nomipmaps
-	q3map_forceMeta
 
-	{
-		material textures/grates/fence01.png textures/grates/fence01_norm.png
-		alphaFunc GE128
-		//blendFunc blend
-		depthWrite
-		tcmod scale 0.75 0.75
-	}
-}
 
-textures/blx_wtest3/blx_grid2_noalphashadow
-{
-	qer_editorimage textures/grates/fence01.png
-	surfaceparm nomarks
-	//surfaceparm	nonsolid
-	cull none
-	nopicmip
-	//nomipmaps
-
-	{
-		material textures/grates/fence01.png textures/grates/fence01_norm.png
-		alphaFunc GE128
-		//blendFunc blend
-		depthWrite
-		tcmod scale 0.75 0.75
-	}
-}
-
-textures/blx_wtest3/lava
-{
-	q3map_globaltexture
-	//surfaceparm trans
-	surfaceparm nonsolid
-	surfaceparm noimpact
-	surfaceparm lava
-	surfaceparm nolightmap
-	q3map_surfacelight 250
-	qer_editorimage textures/world/sh/lava2.png
-	tesssize 64
-
-	deformVertexes wave 100 sin 3 2 .1 0.1
-	
-        {
-		map textures/world/sh/lava1_glow.png
-                //tcmod scale .2 .2
-                //tcmod scroll .04 .03
-		tcmod scroll .005 .005
-                tcMod turb 0 .1 0 .05
-                blendFunc GL_ONE GL_ZERO
-	}
-	{
-		map textures/world/sh/lava2.png
-            	blendfunc add
-		//blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
-		tcMod turb 0 .2 0 .1
-		tcmod scroll .0025 .0025
-	}
-}
 
 textures/blx_wtest3/blx_wt3_rock3-switch
 {

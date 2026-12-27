@@ -66,7 +66,7 @@ textures/sky/pinksky
 	surfaceparm sky
 	surfaceparm nodlight
 
-	skyParms - - -
+	skyParms 3500 - -
 
 	{
 		map textures/sky/pinksky2.blend.png
@@ -101,7 +101,7 @@ textures/sky/violetsky
 	surfaceparm sky
 	surfaceparm nodlight
 
-	skyParms - - -
+	skyParms 3500 - -
 
 	{
 		map textures/sky/violetsky2.blend.png
@@ -136,7 +136,7 @@ textures/sky/orangesky
 	surfaceparm sky
 	surfaceparm nodlight
 
-	skyParms - - -
+	skyParms 3500 - -
 
 	{
 		map textures/sky/orangesky2.blend.png
@@ -186,4 +186,36 @@ textures/sky/stormydays
 	q3map_sunExt 1 1 1 100 315 40 3 16
 	
 	skyparms env/stormydays/stormydays - -
+}
+
+
+// FIXME: This shader was in blx/new_sky and it's used by some maps. We need to take a look at what sky is it and see if we should replace it
+//
+//wswmaps/wdm15.map	54
+//maps/wfdm15.map	52
+//wswmaps/wca2.map	19
+//wswmaps/wamphi1.map	5
+//wswmaps/wdm3.map
+textures/sky/blxnewsky
+{
+	qer_editorimage textures/sky/blxnewsky.png
+	surfaceparm noimpact
+	surfaceparm nomarks
+	surfaceparm nolightmap
+	surfaceparm sky
+	q3map_surfacelight 200
+	q3map_sun 0.27 0.4 0.51 155 170 33
+	skyParms - - -
+	{
+		map textures/sky/blxnewsky.png
+		tcMod scale 8 8
+		tcMod scroll 0.0 0.0
+		depthWrite
+	}
+	{
+		map textures/sky/sky/sky_night_front
+		blendfunc add
+		tcMod scale 2 2
+		tcMod scroll 0.01 0.01
+	}
 }

@@ -720,6 +720,252 @@ textures/blx_wtest3/blx_wt3_rock3-switch-red
 }
 
 
+textures/blx_wtest3/blx_wt3_glow
+{
+	qer_editorimage textures/flareshalos/decalglow.tga
+	qer_trans 0.5
+	surfaceparm trans
+	surfaceparm nonsolid
+	surfaceparm nomarks
+	surfaceparm nolightmap
+	q3map_vertexcolor 1.0 1.0 1.0
+	nopicmip
+	polygonOffset 
+	
+	{	
+		map textures/flareshalos/decalglow
+		rgbgen vertex
+		blendfunc add
+	}
+}
+
+textures/blx/blx_glow2
+{	
+	nopicmip
+	qer_editorimage textures/flareshalos/linearglow
+	cull back
+	surfaceparm trans
+	surfaceparm nonsolid
+	qer_trans 0.5
+	{	
+		map textures/flareshalos/linearglow
+		blendfunc add
+		tcmod scale 1 0.98
+	}
+}
+
+textures/blx/blx_glow2a
+{	
+	nopicmip
+	qer_editorimage textures/flareshalos/linearglow
+	cull back
+	surfaceparm trans
+	surfaceparm nonsolid
+	qer_trans 0.1
+	{	
+		map textures/flareshalos/linearglow
+		blendfunc add
+		alphaGen const .01
+		tcmod scale 1 0.98
+	}
+}
+
+
+textures/blx/blx_glow
+{	
+	nopicmip
+	qer_editorimage textures/flareshalos/linearglow
+	cull front
+	surfaceparm trans
+	surfaceparm nonsolid
+	qer_trans 0.5
+	{
+		map textures/blx/flareshalos/linearglow
+		blendfunc add
+		tcmod scale -1 -0.98
+	}
+}
+
+
+textures/blx_wtest3/glow2
+{	
+	qer_trans 0.5
+	qer_editorimage textures/flareshalos/linearglow.png
+	cull back
+	surfaceparm trans
+	surfaceparm nonsolid
+	surfaceparm nomarks
+	surfaceparm nolightmap
+	q3map_vertexcolor 1.0 1.0 1.0
+	nopicmip
+	
+	{	
+		map textures/flareshalos/linearglow.png
+		rgbgen vertex
+		blendfunc add
+		alphaGen wave distanceramp 0.5 1.0 80 400
+		//tcmod scale 1 0.98
+	}
+}
+
+textures/blx/blx_ecel_bounce
+{
+	qer_editorimage textures/decals/infocircle_parts/infocircle_2.png
+	qer_trans 0.5
+	surfaceparm nonsolid
+	surfaceparm trans
+	surfaceparm nolightmap
+	surfaceparm nomarks
+	surfaceparm nodlight
+	q3map_vertexcolor #4e696b
+	nopicmip
+	polygonOffset
+	
+	{
+		detail
+		clampmap textures/decals/infocircle_parts/infocircle_2.png
+		rgbgen vertex
+		alphagen vertex
+		blendFunc blend
+		tcmod rotate 250
+	}
+	{
+		detail
+		clampmap textures/decals/infocircle_parts/infocircle_3.png
+		alphagen vertex
+		blendFunc GL_SRC_ALPHA GL_ONE
+		tcmod rotate 150
+	}
+	{
+		detail
+		clampmap textures/decals/infocircle_parts/infocircle_4.png
+		alphagen vertex
+		blendFunc GL_SRC_ALPHA GL_ONE
+		tcmod rotate -150
+	}
+}
+
+textures/blx_grey/blx_grey_dark
+{
+	{
+		map $lightmap
+	}
+	{
+		map $whiteimage
+		rgbgen 0.25 0.25 0.25
+		blendfunc filter
+	}
+}
+
+textures/blx_grey/blx_grey_plane_md
+{
+	{
+		map $lightmap
+	}
+	{
+		map $whiteimage
+		rgbgen 0.6 0.6 0.6
+		blendfunc filter
+	}
+}
+
+textures/blx_grey/blx_grey_wall_3
+{
+	{
+		map $lightmap
+	}
+	{
+		map $whiteimage
+		rgbgen 0.75 0.75 0.75
+		blendfunc filter
+	}
+}
+
+textures/blx_tech2/tech2_chrome
+{
+	{
+		map $lightmap
+	}
+	{
+		map $whiteimage
+		rgbgen 0.85 0.85 0.85
+		blendfunc filter
+	}
+}
+
+textures/blx_tech2/tech2_base_dark_red
+{
+	material textures/concrete/concretered
+}
+
+textures/blx_tech2/tech2_base_mid
+{
+	{
+		material textures/concrete/concreteclean
+	}
+}
+
+textures/wdm7/bounce
+{
+	qer_editorimage textures/decals/infocircle_parts/infocircle_2.png
+	qer_trans 0.5
+	surfaceparm nonsolid
+	surfaceparm trans
+	surfaceparm nolightmap
+	surfaceparm nomarks
+	surfaceparm nodlight
+	q3map_vertexcolor #4e696b
+	nopicmip
+	polygonOffset
+	
+	{
+		detail
+		clampmap textures/decals/infocircle_parts/infocircle_2.png
+		rgbgen vertex
+		alphagen vertex
+		blendFunc blend
+		tcmod rotate 250
+	}
+	{
+		detail
+		clampmap textures/decals/infocircle_parts/infocircle_3.png
+		alphagen vertex
+		blendFunc GL_SRC_ALPHA GL_ONE
+		tcmod rotate 150
+	}
+	{
+		detail
+		clampmap textures/decals/infocircle_parts/infocircle_4.png
+		alphagen vertex
+		blendFunc GL_SRC_ALPHA GL_ONE
+		tcmod rotate -150
+	}
+}
+
+textures/blx/new_sky
+{
+	qer_editorimage textures/sky/blxnewsky.png
+	surfaceparm noimpact
+	surfaceparm nomarks
+	surfaceparm nolightmap
+	surfaceparm sky
+	q3map_surfacelight 200
+	q3map_sun 0.27 0.4 0.51 155 170 33
+	skyParms - - -
+	{
+		map textures/sky/blxnewsky.png
+		tcMod scale 8 8
+		tcMod scroll 0.0 0.0
+		depthWrite
+	}
+	{
+		map textures/sky/sky/sky_night_front
+		blendfunc add
+		tcMod scale 2 2
+		tcMod scroll 0.01 0.01
+	}
+}
+
 
 textures/blx_wtest3/blx_wt3_grid
 {
@@ -741,6 +987,58 @@ textures/blx_wtest3/blx_wt3_grid
 	}
 }
 
+textures/blx_wtest3/blx_grid2
+{
+	qer_editorimage textures/grates/fence01.png
+	surfaceparm nomarks
+	//surfaceparm	nonsolid
+	surfaceparm alphashadow
+	cull none
+	nopicmip
+	//nomipmaps
+	q3map_forceMeta
+
+	{
+		material textures/grates/fence01.png textures/grates/fence01_norm.png
+		alphaFunc GE128
+		//blendFunc blend
+		depthWrite
+		tcmod scale 0.75 0.75
+	}
+}
+
+
+textures/blx_wtest3/lava
+{
+	q3map_globaltexture
+	//surfaceparm trans
+	surfaceparm nonsolid
+	surfaceparm noimpact
+	surfaceparm lava
+	surfaceparm nolightmap
+	q3map_surfacelight 250
+	qer_editorimage textures/world/sh/lava2.png
+	tesssize 64
+
+	deformVertexes wave 100 sin 3 2 .1 0.1
+	
+        {
+		map textures/world/sh/lava1_glow.png
+                //tcmod scale .2 .2
+                //tcmod scroll .04 .03
+		tcmod scroll .005 .005
+                tcMod turb 0 .1 0 .05
+                blendFunc GL_ONE GL_ZERO
+	}
+	{
+		map textures/world/sh/lava2.png
+            	blendfunc add
+		//blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		tcMod turb 0 .2 0 .1
+		tcmod scroll .0025 .0025
+	}
+}
+
 textures/blx_wtest3/blx_wt3_dia
 {
 	qer_editorimage textures/boqu/treadplate_yellow
@@ -748,6 +1046,23 @@ textures/blx_wtest3/blx_wt3_dia
 	{
 		material textures/boqu/treadplate_yellow
 	}
+}
+
+
+textures/blx_ca/blx_ca1_sky
+{
+	nopicmip
+	qer_editorimage textures/sky/blxnewsky.png
+	surfaceparm noimpact
+	surfaceparm nolightmap
+	surfaceparm nomarks
+	surfaceparm sky
+	q3map_lightRGB 0.65 0.65 0.95
+	q3map_sunExt 0.27 0.4 0.51 175 150 33 2 32
+	q3map_skyLight 180 6
+	q3map_lightmapFilterRadius 0 2
+
+	skyparms env/city1blue - -
 }
 
 
@@ -1989,36 +2304,55 @@ textures/blx_houses/blx_light_h_team1
 
 textures/blx_grey/blx_grey_light_rh
 {
-	q3map_lightimage   textures/blx_grey/blx_grey_light_rh.png
+	q3map_lightimage   textures/lights/trim2
   q3map_surfacelight   800
 	surfaceparm nomarks
  	surfaceparm nolightmap
 	{
-		map textures/blx_grey/blx_grey_light_rh.png
+		material textures/lights/trim2.png
+	}
+
+	{
+		map textures/lights/trim2.blend.png
+		blendfunc add
 	}
 }
 
 textures/blx_grey/blx_grey_light_h
 {
-	q3map_lightimage   textures/blx_grey/blx_grey_light_h.png
+	q3map_lightimage   textures/boqu/lightstripe_blue.png
   q3map_surfacelight   800
 	surfaceparm nomarks
  	surfaceparm nolightmap
+if ! deluxe
 	{
-		map textures/blx_grey/blx_grey_light_h.png
+		map textures/boqu/lightstripe_blue.png
 	}
+	{
+		map textures/boqu/lightstripe_blue_glow.png 
+		blendFunc blend
+	}	
+endif
+
+if deluxe
+	{
+		material textures/boqu/lightstripe_blue.png textures/boqu/lightstripe_norm.png textures/boqu/lightstripe_gloss.png textures/boqu/lightstripe_blue_glow.png 
+	}
+endif
 }
 
 textures/blx_grey/blx_grey_light_blue
 {
-	q3map_lightimage   textures/blx_grey/blx_grey_light_blue.png
-  q3map_surfacelight   1500
+	q3map_lightimage   textures/lights/bluetrim.png
+  q3map_surfacelight   1000
 	surfaceparm nomarks
  	surfaceparm nolightmap
+
 	{
-		map textures/blx_grey/blx_grey_light_blue.png	
+		map textures/lights/bluetrim.png
 	}
 }
+
 
 //***********************************
 // blx_tech2
