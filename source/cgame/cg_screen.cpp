@@ -555,7 +555,7 @@ void CG_DrawCrosshair( int x, int y, int align )
 		cg_crosshair_strong_color->modified = false;
 	}
 
-	if( cg_crosshair_strong->integer && cg_crosshair_strong_size->integer )
+	if( cg_crosshair_strong->integer && cg_crosshair_strong_size->integer && ( cg.predictedPlayerState.stats[STAT_WEAPON] != WEAP_NONE ) )
 	{
 		firedef_t *firedef = GS_FiredefForPlayerState( &cg.predictedPlayerState, cg.predictedPlayerState.stats[STAT_WEAPON] );
 		if( firedef && firedef->fire_mode == FIRE_MODE_STRONG ) // strong
