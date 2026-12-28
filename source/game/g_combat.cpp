@@ -335,16 +335,17 @@ void G_ApplyHandicapDamage( edict_t *attacker, float *damage )
 *
 * dflags		these flags are used to control how T_Damage works
 */
-void G_Damage( edict_t *targ, edict_t *inflictor, edict_t *attacker, const vec3_t pushdir, const vec3_t dmgdir, const vec3_t point, float damage, float knockback, float stun, int dflags, int mod )
+float G_Damage( edict_t *targ, edict_t *inflictor, edict_t *attacker, const vec3_t pushdir, const vec3_t dmgdir, const vec3_t point, float damage, float knockback, float stun, int dflags, int mod )
 {
 	gclient_t *client;
 	float take;
 	float save;
 	float asave;
+	float dealt = 0.0f;
 	bool statDmg;
 
 	if( !targ || !targ->takedamage )
-		return;
+		return 0.0f;
 
 	if( !attacker )
 	{
@@ -360,7 +361,7 @@ void G_Damage( edict_t *targ, edict_t *inflictor, edict_t *attacker, const vec3_
 	if( GS_RaceGametype() )
 	{
 		if( attacker->r.client && targ->r.client && attacker != targ )
-			return;
+			return 0.0f;
 	}
 
 	// push
@@ -452,17 +453,18 @@ void G_Damage( edict_t *targ, edict_t *inflictor, edict_t *attacker, const vec3_
 	// APPLY THE DAMAGES
 
 	if( !take && !asave )
-		return;
+		return 0.0f;
 
 	// do the damage
 	if( take <= 0 )
-		return;
+		return 0.0f;
 
 	// adding damage given/received to stats
 	if( statDmg && attacker->r.client && !targ->deadflag && targ->movetype != MOVETYPE_PUSH && targ->s.type != ET_CORPSE )
 	{
-		attacker->r.client->level.stats.total_damage_given += take + asave;
-		teamlist[attacker->s.team].stats.total_damage_given += take + asave;
+		dealt = take + asave;
+		attacker->r.client->level.stats.total_damage_given += dealt;
+		teamlist[attacker->s.team].stats.total_damage_given += dealt;
         
         
 		// RG calls G_Damage for every bullet, so we accumulate damage
@@ -571,6 +573,8 @@ void G_Damage( edict_t *targ, edict_t *inflictor, edict_t *attacker, const vec3_
 	{
 		G_CallPain( targ, attacker, knockback, take );
 	}
+
+	return dealt;
 }
 
 /*

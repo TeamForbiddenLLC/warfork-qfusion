@@ -543,7 +543,16 @@ static void G_Fire_SunflowerPattern( edict_t *self, vec3_t start, vec3_t dir, in
 	float fi;
 	trace_t trace;
  
- int hits[MAX_CLIENTS + 1] = { };
+	struct sunflower_hit_s {
+		int ent;
+		float dealt;
+		vec3_t origin;
+	};
+	const int MAX_SUNFLOWER_HITS = 64;
+	sunflower_hit_s hits[MAX_SUNFLOWER_HITS];
+	int numHits = 0;
+	const bool aggregateDamageEvent = ( mod == MOD_RIOTGUN_W || mod == MOD_RIOTGUN_S );
+
 	for( i = 0; i < count; i++ )
 	{
 		fi = i * 2.4; //magic value creating Fibonacci numbers
@@ -551,34 +560,53 @@ static void G_Fire_SunflowerPattern( edict_t *self, vec3_t start, vec3_t dir, in
 		u = sin( (float)*seed + fi ) * vspread * sqrt(fi); 
 
 		GS_TraceBullet( &trace, start, dir, r, u, range, ENTNUM( self ), timeDelta );
-		if( trace.ent != -1 )
+		if( trace.ent > 0 && trace.ent < MAX_EDICTS && game.edicts[trace.ent].takedamage )
 		{
-			if( game.edicts[trace.ent].takedamage )
+			vec3_t preOrigin;
+			VectorCopy( game.edicts[trace.ent].s.origin, preOrigin );
+			float dealt = G_Damage( &game.edicts[trace.ent], self, self, dir, dir, trace.endpos, damage, kick, stun, dflags, mod );
+			if( aggregateDamageEvent && dealt > 0.0f )
 			{
-				G_Damage( &game.edicts[trace.ent], self, self, dir, dir, trace.endpos, damage, kick, stun, dflags, mod );
-                if( !GS_IsTeamDamage( &game.edicts[trace.ent].s, &self->s ) && trace.ent <= MAX_CLIENTS ) {
-				hits[trace.ent]++;
+				int j;
+				for( j = 0; j < numHits; j++ )
+				{
+					if( hits[j].ent == trace.ent )
+					{
+						hits[j].dealt += dealt;
+						break;
+					}
+				}
+				if( j == numHits )
+				{
+					if( numHits < MAX_SUNFLOWER_HITS )
+					{
+						hits[numHits].ent = trace.ent;
+						hits[numHits].dealt = dealt;
+						VectorCopy( preOrigin, hits[numHits].origin );
+						numHits++;
+					}
+					else if( !GS_Instagib() )
+					{
+						edict_t *ev = G_SpawnEvent( EV_DAMAGE, 0, preOrigin );
+						ev->r.svflags |= SVF_OWNERANDCHASERS;
+						ev->s.ownerNum = ENTNUM( self );
+						ev->s.damage = HEALTH_TO_INT( dealt );
+					}
+				}
 			}
-			}
- 
-
-    
-		}   
-	} 
-
- G_ApplyHandicapDamage(self,&damage);
-    
-     for( int i = 1; i <= MAX_CLIENTS; i++ ) {
-		if( hits[i] == 0 )
-			continue;
-		edict_t * target = &game.edicts[i];
-		edict_t * ev = G_SpawnEvent( EV_DAMAGE, 0, target->s.origin );
-		ev->r.svflags |= SVF_OWNERANDCHASERS;
-		ev->s.ownerNum = ENTNUM( self );
-		ev->s.damage = HEALTH_TO_INT( hits[i] * damage );
+		}
 	}
-    
-    
+
+	if( !GS_Instagib() )
+	{
+		for( i = 0; i < numHits; i++ )
+		{
+			edict_t *ev = G_SpawnEvent( EV_DAMAGE, 0, hits[i].origin );
+			ev->r.svflags |= SVF_OWNERANDCHASERS;
+			ev->s.ownerNum = ENTNUM( self );
+			ev->s.damage = HEALTH_TO_INT( hits[i].dealt );
+		}
+	}
 }
 
 #if 0
