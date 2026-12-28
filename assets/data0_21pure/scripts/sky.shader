@@ -205,15 +205,11 @@ textures/sky/blxnewsky
 	surfaceparm sky
 	q3map_surfacelight 200
 	q3map_sun 0.27 0.4 0.51 155 170 33
-	skyParms - - -
+	
+	skyparmssides env/starsky rt rt rt env/starsky_up rt - -
+	
 	{
-		map textures/sky/blxnewsky.png
-		tcMod scale 8 8
-		tcMod scroll 0.0 0.0
-		depthWrite
-	}
-	{
-		map textures/sky/sky/sky_night_front
+		map textures/sky/sky_night_front
 		blendfunc add
 		tcMod scale 2 2
 		tcMod scroll 0.01 0.01
