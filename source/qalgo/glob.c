@@ -40,7 +40,11 @@ static int glob_match_after_star( const char *pattern, const char *text, const i
 		return 1;
 
 	if( c == '\\' )
+	{
+		if( *p == '\0' )
+			return 0;
 		c1 = *p;
+	}
 	else
 		c1 = c;
 
@@ -119,7 +123,7 @@ int glob_match( const char *pattern, const char *text, const int casecmp )
 			break;
 
 		case '\\':
-			if( *p++ != *t++ )
+			if( *p == '\0' || *p++ != *t++ )
 				return 0;
 			break;
 
@@ -147,6 +151,8 @@ int glob_match( const char *pattern, const char *text, const int casecmp )
 					{
 						cstart = *p++;
 						cend = cstart;
+						if( cstart == '\0' )
+							return 0;
 					}
 					if( c == '\0' )
 						return 0;
@@ -180,7 +186,11 @@ match:
 					if( c == '\0' )
 						return 0;
 					else if( c == '\\' )
+					{
+						if( *p == '\0' )
+							return 0;
 						++p;
+					}
 				}
 				if( invert )
 					return 0;
