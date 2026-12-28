@@ -47,8 +47,10 @@ private:
 	class DynTableFetcher
 	{
 	public:
-		DynTableFetcher( DynTable *table ) : table( table ), buf( "" ) {}
+		DynTableFetcher( DynTable *table, DynTable *fetchingTable = NULL )
+			: table( table ), fetchingTable( fetchingTable ), buf( "" ) {}
 		DynTable *table;
+		DynTable *fetchingTable;
 		std::string buf;
 	};
 

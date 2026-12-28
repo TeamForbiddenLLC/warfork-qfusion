@@ -86,6 +86,10 @@ public:
 		return updateTime;
 	}
 
+	void SetUpdateTime( unsigned int time ) {
+		updateTime = time;
+	}
+
 	const std::string GetBaseURL() const {
 		return baseURL;
 	}
@@ -104,15 +108,23 @@ GameAjaxDataSource::GameAjaxDataSource() : DataSource( GAMEAJAX_SOURCE )
 GameAjaxDataSource::~GameAjaxDataSource( void )
 {
 	for( DynTableList::iterator it = tableList.begin(); it != tableList.end(); ++it ) {
-		__delete__( it->second->table );
-		__delete__( it->second );
+		if( it->second ) {
+			if( it->second->table ) {
+				__delete__( it->second->table );
+			}
+			if( it->second->fetchingTable ) {
+				__delete__( it->second->fetchingTable );
+			}
+			__delete__( it->second );
+		}
 	}
+	tableList.clear();
 }
 
 void GameAjaxDataSource::GetRow( StringList &row, const String &table, int row_index, const StringList& cols )
 {
 	DynTableList::const_iterator it = tableList.find( table.CString() );
-	if( it == tableList.end() ) {
+	if( it == tableList.end() || !it->second || !it->second->table ) {
 		return;
 	}
 	it->second->table->GetRocketRow( row, row_index, cols );
@@ -124,71 +136,118 @@ int GameAjaxDataSource::GetNumRows( const String &tableName )
 
 	char baseURL[1024];
 	trap::GetBaseServerURL( baseURL, sizeof( baseURL ) );
-	DynTable *table, *oldTable = NULL;
-
-	DynTableList::iterator t_it = tableList.find( tableName.CString() );
-
-	if( t_it != tableList.end() ) {
-		oldTable = t_it->second->table;
-		
-		// return cached counter
-		if( oldTable->GetBaseURL() == baseURL ) {
-			if( oldTable->GetUpdateTime() + UPDATE_INTERVAL > now ) {
-				return oldTable->GetNumRows();
-			}
-		}
-
-		//tableList.erase( t_it );
-	}
-	
-	// trigger AJAX-style query to server
 
 	std::string stdTableName = tableName.CString();
-	table = __new__( DynTable )( stdTableName, now, baseURL );
-	tableList.insert({ stdTableName, __new__(DynTableFetcher)(table) });
+	DynTableFetcher *fetcher = NULL;
+	DynTable *oldTable = NULL;
 
-	trap::Cmd_ExecuteText( EXEC_APPEND, va("ajax \"%s\"", stdTableName.c_str()) );
+	DynTableList::iterator t_it = tableList.find( stdTableName );
+	if( t_it != tableList.end() && t_it->second ) {
+		fetcher = t_it->second;
+		oldTable = fetcher->table;
 
-	return oldTable != NULL ? oldTable->GetNumRows() : 0;
+		// return cached counter
+		if( oldTable && oldTable->GetBaseURL() == baseURL &&
+			( now - oldTable->GetUpdateTime() ) < static_cast<unsigned int>( UPDATE_INTERVAL ) ) {
+			return static_cast<int>( oldTable->GetNumRows() );
+		}
+
+		if( oldTable && oldTable->GetBaseURL() != baseURL ) {
+			__delete__( oldTable );
+			fetcher->table = NULL;
+			oldTable = NULL;
+		}
+
+		if( fetcher->fetchingTable ) {
+			if( fetcher->fetchingTable->GetBaseURL() == baseURL &&
+				( now - fetcher->fetchingTable->GetUpdateTime() ) < static_cast<unsigned int>( UPDATE_INTERVAL ) ) {
+				return oldTable ? static_cast<int>( oldTable->GetNumRows() ) : 0;
+			}
+			__delete__( fetcher->fetchingTable );
+			fetcher->fetchingTable = NULL;
+		}
+	}
+
+	// trigger AJAX-style query to server
+	DynTable *pending = __new__( DynTable )( stdTableName, now, baseURL );
+	if( fetcher ) {
+		fetcher->fetchingTable = pending;
+	} else {
+		tableList[stdTableName] = __new__( DynTableFetcher )( NULL, pending );
+	}
+
+	trap::Cmd_ExecuteText( EXEC_APPEND, va( "ajax \"%s\"", stdTableName.c_str() ) );
+
+	return oldTable ? static_cast<int>( oldTable->GetNumRows() ) : 0;
 }
 
 void GameAjaxDataSource::FlushCache( void )
 {
-	// do nothing
+	std::vector<std::string> tables;
+	tables.reserve( tableList.size() );
+	for( DynTableList::iterator it = tableList.begin(); it != tableList.end(); ++it ) {
+		tables.push_back( it->first );
+		if( it->second ) {
+			if( it->second->table ) {
+				__delete__( it->second->table );
+			}
+			if( it->second->fetchingTable ) {
+				__delete__( it->second->fetchingTable );
+			}
+			__delete__( it->second );
+		}
+	}
+	tableList.clear();
+
+	for( size_t i = 0; i < tables.size(); ++i ) {
+		this->NotifyRowChange( String( tables[i].c_str() ) );
+	}
 }
 
 void GameAjaxDataSource::AjaxResponse( const char *resource, const char *resp )
 {
-	
-	DynTable *table = this->tableList[resource]->table;
+	if( !resource || !resp ) {
+		return;
+	}
 
-	char *data = strdup(resp);
-	std::string tableName = table->GetName();
-	String rocketTableName = tableName.c_str();
+	DynTableList::iterator it = this->tableList.find( resource );
+	if( it == this->tableList.end() || !it->second || !it->second->fetchingTable ) {
+		return;
+	}
 
-	if ( !strncmp( resp, "DONE", 4 ) ) {
-		this->NotifyRowAdd( rocketTableName, 0, table->GetNumRows() );
+	DynTableFetcher *fetcher = it->second;
+	DynTable *table = fetcher->fetchingTable;
+
+	if( !strncmp( resp, "DONE", 4 ) ) {
+		fetcher->fetchingTable = NULL;
+		table->SetUpdateTime( trap::Milliseconds() );
+		if( fetcher->table ) {
+			__delete__( fetcher->table );
+		}
+		fetcher->table = table;
+		String rocketTableName( table->GetName().c_str() );
+		this->NotifyRowChange( rocketTableName );
 		return;
 	}
 
 	// parse server response:
 	// key\value\key\value\key\value\key\value\ ...
+	std::vector<char> data( resp, resp + strlen( resp ) + 1 );
 	std::string key, value;
 
-	char *pch = strtok( data, "\\" );
+	char *pch = strtok( &data[0], "\\" );
 	Row row;
 	while( pch != NULL ) {
 		key = pch;
 		pch = strtok( NULL, "\\" );
-		if ( pch == NULL ) {
+		if( pch == NULL ) {
 			break;
 		}
 		value = pch;
 		pch = strtok( NULL, "\\" );
-		row.insert({ key, value });
+		row.insert( { key, value } );
 	}
 	table->AddRow( row );
-
 }
 
 }
