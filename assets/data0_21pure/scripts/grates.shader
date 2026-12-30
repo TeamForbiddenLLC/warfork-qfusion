@@ -9,8 +9,8 @@ textures/grates/fence01
 	cull none
 	nopicmip
 	nomipmaps
-	q3map_forceMeta
 	q3map_lightmapsamplesize 16
+	sort alphatest
 	
 	{
 		// notice: 01 doesn't use the gloss map
@@ -29,8 +29,8 @@ textures/grates/fence01_noshadow
 	cull none
 	nopicmip
 	nomipmaps
-	q3map_forceMeta
 	q3map_lightmapsamplesize 16
+	sort alphatest
 	
 	{
 		// notice: 01 doesn't use the gloss map
@@ -50,8 +50,8 @@ textures/grates/fence02
 	cull none
 	nopicmip
 	nomipmaps
-	q3map_forceMeta
 	q3map_lightmapsamplesize 16
+	sort alphatest
 
 	{
 		material textures/grates/fence02.png textures/grates/fence01_norm.png textures/grates/fence01_gloss.png
@@ -69,8 +69,8 @@ textures/grates/fence02_noshadow
 	cull none
 	nopicmip
 	nomipmaps
-	q3map_forceMeta
 	q3map_lightmapsamplesize 16
+	sort alphatest
 	
 	{
 		material textures/grates/fence02.png textures/grates/fence01_norm.png textures/grates/fence01_gloss.png
@@ -89,8 +89,8 @@ textures/grates/fence03
 	cull none
 	nopicmip
 	nomipmaps
-	q3map_forceMeta
 	q3map_lightmapsamplesize 16
+	sort alphatest
 
 	{
 		material textures/grates/fence03.png textures/grates/fence01_norm.png textures/grates/fence01_gloss.png
@@ -110,8 +110,8 @@ textures/grates/fence03_noshadow
 	cull none
 	nopicmip
 	nomipmaps
-	q3map_forceMeta
 	q3map_lightmapsamplesize 16
+	sort alphatest
 	
 	{
 		material textures/grates/fence03.png 
@@ -127,8 +127,10 @@ textures/grates/simplegrid
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
+	sort alphatest
 	smallestmipmapsize 8
 	glossExponent 100
 	glossIntensity 0.25
@@ -147,9 +149,11 @@ textures/grates/grid02
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
 	nomipmaps
+	sort alphatest
 
 	{
 		material textures/grates/grid02.png
@@ -167,9 +171,11 @@ textures/grates/grid03
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
 	nomipmaps
+	sort alphatest
 	
 	{
 		material textures/grates/grid03
@@ -185,10 +191,11 @@ textures/grates/grid03_blue
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	sort additive
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
 	nomipmaps
+	sort alphatest
 	
 	{
 		material textures/grates/grid03_blue
@@ -204,10 +211,11 @@ textures/grates/grid03_orange
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	sort additive
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
 	nomipmaps
+	sort alphatest
 	
 	{
 		material textures/grates/grid03_orange
@@ -220,12 +228,13 @@ textures/grates/grid04
 {
 	qer_alphafunc gequal 0.5
 	qer_editorimage textures/grates/preview/grid04.tga
-	qer_alphafunc gequal 0.5
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
+	sort alphatest
 	smallestmipmapsize 8
 	glossExponent 100
 	glossIntensity 0.25
@@ -246,8 +255,10 @@ textures/grates/grid06
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
+	sort alphatest
 
 	{
 		material textures/grates/grid06.png textures/grates/grid05_norm.png
@@ -264,8 +275,10 @@ textures/grates/grid05
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
+	sort alphatest
 	offsetmappingScale 2.5
 
 	{
@@ -287,6 +300,7 @@ textures/grates/gratehzh
 	surfaceparm trans
 	nopicmip
 	cull none
+	sort alphatest
 
 	{
 		map textures/grates/gratehzh
@@ -303,7 +317,8 @@ textures/grates/stairs1
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
 	sort alphatest
 
@@ -321,7 +336,8 @@ textures/grates/stairs1ex
 	surfaceparm trans
 	surfaceparm nomarks
 	surfaceparm alphashadow
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
 	sort alphatest
 
@@ -340,8 +356,10 @@ textures/grates/stairs1ex_vc
 	surfaceparm nomarks
 	surfaceparm alphashadow
 	q3map_vertexcolor 0.243137 0.25098 0.254902
-	cull none
+	//cull none // q3map_doubleside creates a backside now.
+	q3map_doubleside
 	nopicmip
+	sort alphatest
 
 	{
 		material textures/grates/stairs1ex_vc textures/grates/stairs1ex_norm textures/grates/stairs1ex_gloss

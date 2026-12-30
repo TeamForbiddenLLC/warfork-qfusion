@@ -359,36 +359,40 @@ textures/factory/orange_squares_scroll
 
 textures/factory/blx_spacer_2
 {
-	qer_editorimage textures/blx/blx_spacer_2.png	
+	qer_editorimage textures/boqu/lightstripe.png	
 	surfaceparm nomarks
-
+	surfaceparm nolightmap
+	surfaceparm nodlight
+	q3map_vertexcolor 1.0 1.0 1.0
+	
 	{
-		map textures/blx/blx_spacer_2.png
-		tcmod scroll .4 0
+		map textures/boqu/lightstripe.png
+		rgbgen vertex
 	}
 	{
-		map textures/blx/blx_spacer_alpha.png
-		blendfunc add
-		tcmod scroll 1 .25
+		map textures/boqu/lightstripe_glow.png
+		blendFunc blend
 	}
 }
 
 textures/factory/blx_spacer_2_light_soft
 {
 	q3map_lightimage textures/blx/blx_spacer_2.png
-	qer_editorimage textures/blx/blx_spacer_2.png
+	qer_editorimage textures/boqu/lightstripe.png
 	q3map_surfacelight 256
 	q3map_lightsubdivide 32
 	surfaceparm nomarks
-
+	surfaceparm nolightmap
+	surfaceparm nodlight
+	q3map_vertexcolor 1.0 1.0 1.0
+	
 	{
-		map textures/blx/blx_spacer_2.png
-		tcmod scroll .4 0
+		map textures/boqu/lightstripe.png
+		rgbgen vertex
 	}
 	{
-		map textures/blx/blx_spacer_alpha.png
-		blendfunc add
-		tcmod scroll 1 .25
+		map textures/boqu/lightstripe_glow.png
+		blendFunc blend
 	}
 }
 
