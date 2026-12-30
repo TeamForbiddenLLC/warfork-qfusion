@@ -55,13 +55,11 @@ public:
 	}
 
 	void GetRocketRow( StringList &rocketRow, int row_index, const StringList& cols ) const {
-		RowsList::const_iterator r_it = rows.begin();
-		std::advance( r_it, row_index );
-		if( r_it == rows.end() ) {;
+		if( row_index < 0 || static_cast<size_t>( row_index ) >= rows.size() ) {
 			return;
 		}
 
-		const Row &row = *r_it;
+		const Row &row = rows[static_cast<size_t>( row_index )];
 		for( StringList::const_iterator it = cols.begin(); it != cols.end(); ++it ) {
 			Row::const_iterator v = row.find( (*it).CString() );
 			rocketRow.push_back( v == row.end() ? "" : v->second.c_str() );
