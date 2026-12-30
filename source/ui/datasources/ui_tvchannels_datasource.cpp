@@ -27,11 +27,12 @@ void TVChannelsDataSource::GetRow(StringList &row, const String &table, int row_
 		return;
 	}
 
-	ChannelList::const_iterator chan_it = channelList.begin();
-	std::advance( chan_it, row_index );
-	if( chan_it == channelList.end() ) {;
+	if( row_index < 0 || static_cast<size_t>( row_index ) >= channelList.size() ) {
 		return;
 	}
+
+	ChannelList::const_iterator chan_it = channelList.begin();
+	std::advance( chan_it, row_index );
 
 	int id = chan_it->first;
 	const TVChannel &chan = chan_it->second;

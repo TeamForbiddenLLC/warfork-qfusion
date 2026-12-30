@@ -55,12 +55,16 @@ static int DataSource_FindRow( DataSource *ds, const asstring_t &table, const as
 
 	fields.push_back( field.buffer );
 
+	if( start < 0 ) {
+		start = 0;
+	}
+
 	numRows = ds->GetNumRows( ASSTR( table ) );
 	for( int i = start; i < numRows; i++ ) {
 		StringList row;
 
 		ds->GetRow( row, ASSTR(table), i, fields );
-		if( !strcmp( row[0].CString(), value.buffer ) ) {
+		if( !row.empty() && !strcmp( row[0].CString(), value.buffer ) ) {
 			return i;
 		}
 	}

@@ -33,15 +33,17 @@ namespace WSWUI
 
 	void MapsDataSource::GetRow( Rocket::Core::StringList &row, const Rocket::Core::String&, int row_index, const Rocket::Core::StringList& cols )
 	{
-		if( row_index < 0 || (size_t)row_index > mapList.size() )
+		if( row_index < 0 || static_cast<size_t>( row_index ) >= mapList.size() )
 			return;
+
+		const size_t idx = static_cast<size_t>( row_index );
 
 		for( Rocket::Core::StringList::const_iterator it = cols.begin(); it != cols.end(); ++it )
 		{
 			if( *it == MAP_TITLE )
-				row.push_back(mapList[row_index].second.empty() ? mapList[row_index].first.c_str() : mapList[row_index].second.c_str());
+				row.push_back(mapList[idx].second.empty() ? mapList[idx].first.c_str() : mapList[idx].second.c_str());
 			else if( *it == MAP_FILE ) 
-				row.push_back(mapList[row_index].first.c_str());
+				row.push_back(mapList[idx].first.c_str());
 			else 
 				row.push_back("");
 		}
