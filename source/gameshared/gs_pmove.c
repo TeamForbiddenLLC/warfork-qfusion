@@ -226,21 +226,73 @@ static void PM_AddTouchEnt( int entNum )
 }
 
 
-static int PM_SlideMove( void )
+static void PM_ClipVelocityToPlanes( vec3_t velocity, vec3_t planes[MAX_CLIP_PLANES], int numplanes )
 {
-	vec3_t end, dir;
-	vec3_t old_velocity, last_valid_origin;
+	vec3_t dir;
 	float value;
+	int i, j, k;
+
+	for( i = 0; i < numplanes; i++ )
+	{
+		if( DotProduct( velocity, planes[i] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )  // would not touch it
+			continue;
+
+		GS_ClipVelocity( velocity, planes[i], velocity, PM_OVERBOUNCE );
+		// see if we enter a second plane
+		for( j = 0; j < numplanes; j++ )
+		{
+			if( j == i )  // it's the same plane
+				continue;
+			if( DotProduct( velocity, planes[j] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )
+				continue; // not with this one
+
+			//there was a second one. Try to slide along it too
+			GS_ClipVelocity( velocity, planes[j], velocity, PM_OVERBOUNCE );
+
+			// check if the slide sent it back to the first plane
+			if( DotProduct( velocity, planes[i] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )
+				continue;
+
+			// bad luck: slide the original velocity along the crease
+			CrossProduct( planes[i], planes[j], dir );
+			VectorNormalize( dir );
+			value = DotProduct( dir, velocity );
+			VectorScale( dir, value, velocity );
+
+			// check if there is a third plane, in that case we're trapped
+			for( k = 0; k < numplanes; k++ )
+			{
+				if( j == k || i == k )  // it's the same plane
+					continue;
+				if( DotProduct( velocity, planes[k] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )
+					continue; // not with this one
+				VectorClear( velocity );
+				break;
+			}
+		}
+	}
+}
+
+static int PM_SlideMove( vec3_t wall_v, int *num_nonwalk )
+{
+	vec3_t end;
+	vec3_t old_velocity, last_valid_origin;
 	vec3_t planes[MAX_CLIP_PLANES];
+	vec3_t wall_planes[MAX_CLIP_PLANES];
 	int numplanes = 0;
+	int num_wall_planes = 0;
 	trace_t	trace;
-	int moves, i, j, k;
+	int moves, i;
 	int maxmoves = 4;
 	float remainingTime = pml.frametime;
 	int blockedmask = 0;
 
 	VectorCopy( pml.velocity, old_velocity );
 	VectorCopy( pml.origin, last_valid_origin );
+	if( wall_v )
+		VectorCopy( pml.velocity, wall_v );
+	if( num_nonwalk )
+		*num_nonwalk = 0;
 
 	if( pm->groundentity != -1 )
 	{                          // clip velocity to ground, no need to wait
@@ -302,6 +354,8 @@ static int PM_SlideMove( void )
 		if( numplanes >= MAX_CLIP_PLANES )
 		{
 			VectorClear( pml.velocity );
+			if( wall_v )
+				VectorClear( wall_v );
 			return SLIDEMOVEFLAG_TRAPPED;
 		}
 
@@ -309,54 +363,30 @@ static int PM_SlideMove( void )
 		VectorCopy( trace.plane.normal, planes[numplanes] );
 		numplanes++;
 
+		if( !ISWALKABLEPLANE( &trace.plane ) )
+		{
+			if( num_nonwalk )
+				( *num_nonwalk )++;
+			if( wall_v && trace.plane.normal[2] > -0.7f )
+			{
+				VectorCopy( trace.plane.normal, wall_planes[num_wall_planes] );
+				num_wall_planes++;
+				PM_ClipVelocityToPlanes( wall_v, wall_planes, num_wall_planes );
+			}
+		}
+
 		//
 		// modify original_velocity so it parallels all of the clip planes
 		//
 
-		for( i = 0; i < numplanes; i++ )
-		{
-			if( DotProduct( pml.velocity, planes[i] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )  // would not touch it
-				continue;
-
-			GS_ClipVelocity( pml.velocity, planes[i], pml.velocity, PM_OVERBOUNCE );
-			// see if we enter a second plane
-			for( j = 0; j < numplanes; j++ )
-			{
-				if( j == i )  // it's the same plane
-					continue;
-				if( DotProduct( pml.velocity, planes[j] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )
-					continue; // not with this one
-
-				//there was a second one. Try to slide along it too
-				GS_ClipVelocity( pml.velocity, planes[j], pml.velocity, PM_OVERBOUNCE );
-
-				// check if the slide sent it back to the first plane
-				if( DotProduct( pml.velocity, planes[i] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )
-					continue;
-
-				// bad luck: slide the original velocity along the crease
-				CrossProduct( planes[i], planes[j], dir );
-				VectorNormalize( dir );
-				value = DotProduct( dir, pml.velocity );
-				VectorScale( dir, value, pml.velocity );
-
-				// check if there is a third plane, in that case we're trapped
-				for( k = 0; k < numplanes; k++ )
-				{
-					if( j == k || i == k )  // it's the same plane
-						continue;
-					if( DotProduct( pml.velocity, planes[k] ) >= SLIDEMOVE_PLANEINTERACT_EPSILON )
-						continue; // not with this one
-					VectorClear( pml.velocity );
-					break;
-				}
-			}
-		}
+		PM_ClipVelocityToPlanes( pml.velocity, planes, numplanes );
 	}
 
 	if( pm->playerState->pmove.pm_time )
 	{
 		VectorCopy( old_velocity, pml.velocity );
+		if( wall_v )
+			VectorCopy( old_velocity, wall_v );
 	}
 
 	return blockedmask;
@@ -372,16 +402,18 @@ static void PM_StepSlideMove( void )
 {
 	vec3_t start_o, start_v;
 	vec3_t down_o, down_v;
+	vec3_t wall_v;
 	trace_t	trace;
 	float down_dist, up_dist;
 	float hspeed;
 	vec3_t up, down;
 	int blocked;
+	int num_nonwalk = 0;
 
 	VectorCopy( pml.origin, start_o );
 	VectorCopy( pml.velocity, start_v );
 
-	blocked = PM_SlideMove();
+	blocked = PM_SlideMove( NULL, NULL );
 
 	VectorCopy( pml.origin, down_o );
 	VectorCopy( pml.velocity, down_v );
@@ -397,7 +429,7 @@ static void PM_StepSlideMove( void )
 	VectorCopy( up, pml.origin );
 	VectorCopy( start_v, pml.velocity );
 
-	PM_SlideMove();
+	PM_SlideMove( wall_v, &num_nonwalk );
 
 	// push down the final amount
 	VectorCopy( pml.origin, down );
@@ -437,10 +469,20 @@ static void PM_StepSlideMove( void )
 		{
 			VectorCopy( start_v, pml.velocity );
 		}
-		else
+		else if( num_nonwalk == 0 )
 		{
 			VectorNormalize2D( pml.velocity );
 			VectorScale2D( pml.velocity, hspeed, pml.velocity );
+		}
+		else
+		{
+			float allowed_hspeed = sqrt( wall_v[0]*wall_v[0] + wall_v[1]*wall_v[1] );
+			float cur_hspeed = VectorNormalize2D( pml.velocity );
+			float proj = ( DotProduct2D( start_v, pml.velocity ) > 0.0f ) ? DotProduct2D( wall_v, pml.velocity ) : 0.0f;
+			float target_hspeed = ( proj > cur_hspeed ) ? proj : cur_hspeed;
+			if( target_hspeed > allowed_hspeed )
+				target_hspeed = allowed_hspeed;
+			VectorScale2D( pml.velocity, target_hspeed, pml.velocity );
 		}
 	}
 
