@@ -501,6 +501,9 @@ static float CL_KeyState( kbutton_t *key )
 	float val;
 	int msec;
 
+	if( !ucmd_frame_time )
+		return ( ( key->state & 1 ) || key->msec ) ? 1.0f : 0.0f;
+
 	key->state &= 1; // clear impulses
 
 	msec = key->msec;
@@ -688,14 +691,13 @@ void CL_UpdateCommandInput( void )
 		old_ucmd_frame_time = sys_frame_time;
 	}
 
-	if( cmd->msec )
+	if( ucmd_frame_time || !cmd->msec )
 	{
 		vec3_t movement;
 
 		VectorSet( movement, 0.0f, 0.0f, 0.0f );
 
-		if( ucmd_frame_time )
-			CL_AddMovementFromKeys( movement );
+		CL_AddMovementFromKeys( movement );
 		if( cls.key_dest == key_game )
 			CL_GameModule_AddMovement( movement );
 
