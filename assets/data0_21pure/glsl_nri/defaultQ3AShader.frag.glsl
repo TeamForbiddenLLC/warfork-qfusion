@@ -31,9 +31,7 @@ layout(location = 3) in vec4 frontColor;
 layout(location = 8) in vec4 v_TexCoordProj;
 #endif
 
-#if defined(APPLY_ATM_FOG)
 layout(location = 9) in vec3 v_WorldPosition;
-#endif
 
 layout(location = 4) in vec4 v_LightmapTexCoord01;
 layout(location = 5) in vec4 v_LightmapTexCoord23;
@@ -176,17 +174,22 @@ void main(void)
 	color.rgb = mix(color.rgb, frame.fogColor, fogDensity);
 #endif
 
-#if defined(APPLY_ATM_FOG)
 	vec4 atmFog = EvaluateAtmosphericFog(v_WorldPosition, frame.viewOrigin);
-	#if defined(APPLY_ATM_FOG_MULTIPLICATIVE)
+	if (frame.atmFogDistParams.y > 1.5)
+	{
 		/* Multiplicative pass (filter/detail): fade multiplier toward identity (white) */
 		color.rgb = mix(color.rgb, vec3(1.0), atmFog.a);
-	#elif defined(APPLY_ATM_FOG_ADDITIVE)
+	}
+	else if (frame.atmFogDistParams.y > 0.5)
+	{
+		/* Additive blending pass: extinguish luminance to black */
 		color.rgb *= (1.0 - atmFog.a);
-	#else
+	}
+	else
+	{
+		/* Standard blend/opaque pass: blend towards effective fog color */
 		color.rgb = mix(color.rgb, atmFog.rgb, atmFog.a);
-	#endif
-#endif
+	}
 
 #if defined(APPLY_SOFT_PARTICLE)
 	{

@@ -42,7 +42,7 @@ uniform vec4 u_AtmFogColor;
 
 uniform vec4 u_AtmFogDistParams;
 /* .x = min_dist (extinction start offset)
-   .y = max_dist (not used in math, reserved)
+   .y = atmospheric fog blend mode (0 = standard, 1 = additive, 2 = multiplicative)
    .z = 0 (unused)
    .w = density (extinction coefficient) */
 

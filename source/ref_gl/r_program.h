@@ -111,9 +111,15 @@ enum
 
 #define GLSL_SHADER_COMMON_TC_MOD				GLSL_BIT(27)
 
-#define GLSL_SHADER_COMMON_ATM_FOG				GLSL_BIT(28)
-#define GLSL_SHADER_COMMON_ATM_FOG_ADDITIVE		GLSL_BIT(29)
-#define GLSL_SHADER_COMMON_ATM_FOG_MULTIPLICATIVE	GLSL_BIT(30)
+// Atmospheric fog blend modes passed to the shader via u_AtmFogDistParams.y.
+// ATM_FOG_MODE_NONE disables atmospheric fog for the draw.
+enum
+{
+	ATM_FOG_MODE_NONE = -1,
+	ATM_FOG_MODE_STANDARD = 0,
+	ATM_FOG_MODE_ADDITIVE = 1,
+	ATM_FOG_MODE_MULTIPLICATIVE = 2
+};
 
 // material prgoram type features
 #define GLSL_SHADER_MATERIAL_LIGHTSTYLE0		GLSL_BIT(32)
@@ -244,7 +250,7 @@ unsigned int RP_UpdateDynamicLightsUniforms( int elem, const superLightStyle_t *
 void RP_UpdateFogUniforms( int elem, byte_vec4_t color, float clearDist, float opaqueDist, 
 	cplane_t *fogPlane, cplane_t *eyePlane, float eyeFogDist );
 
-void RP_UpdateAtmosphericFogUniforms( int elem, const fogSettings_t *fog );
+void RP_UpdateAtmosphericFogUniforms( int elem, const fogSettings_t *fog, int mode );
 
 void RP_UpdateTexGenUniforms( int elem, const mat4_t reflectionMatrix, const mat4_t vectorMatrix );
 

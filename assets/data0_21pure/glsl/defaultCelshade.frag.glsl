@@ -1,6 +1,6 @@
 #include "include/common.glsl"
 #include "include/uniforms.glsl"
-#include_if(APPLY_FOG) "include/fog.glsl"
+#include "include/fog.glsl"
 #include_if(APPLY_GREYSCALE) "include/greyscale.glsl"
 
 qf_varying vec2 v_TexCoord;
@@ -10,9 +10,7 @@ qf_varying vec3 v_TexCoordCube;
 qf_varying vec2 v_FogCoord;
 #endif
 
-#if defined(APPLY_ATM_FOG)
 qf_varying vec3 v_WorldPosition;
-#endif
 
 uniform sampler2D u_BaseTexture;
 uniform samplerCube u_CelShadeTexture;
@@ -99,19 +97,22 @@ void main(void)
 	outColor.rgb = mix(outColor.rgb, u_FogColor, fogDensity);
 #endif
 
-#ifdef APPLY_ATM_FOG
 	vec4 atmFog = EvaluateAtmosphericFog(v_WorldPosition, u_ViewOrigin);
-#ifdef APPLY_ATM_FOG_MULTIPLICATIVE
-	/* Multiplicative pass (filter/detail): fade multiplier toward identity (white) */
-	outColor.rgb = mix(outColor.rgb, vec3(1.0), atmFog.a);
-#elif defined(APPLY_ATM_FOG_ADDITIVE)
-	/* Additive blending pass: extinguish luminance to black */
-	outColor.rgb *= (1.0 - atmFog.a);
-#else
-	/* Standard blend/opaque pass: blend towards effective fog color */
-	outColor.rgb = mix(outColor.rgb, atmFog.rgb, atmFog.a);
-#endif
-#endif
+	if (u_AtmFogDistParams.y > 1.5)
+	{
+		/* Multiplicative pass (filter/detail): fade multiplier toward identity (white) */
+		outColor.rgb = mix(outColor.rgb, vec3(1.0), atmFog.a);
+	}
+	else if (u_AtmFogDistParams.y > 0.5)
+	{
+		/* Additive blending pass: extinguish luminance to black */
+		outColor.rgb *= (1.0 - atmFog.a);
+	}
+	else
+	{
+		/* Standard blend/opaque pass: blend towards effective fog color */
+		outColor.rgb = mix(outColor.rgb, atmFog.rgb, atmFog.a);
+	}
 
 	qf_FragColor = vec4(outColor);
 }

@@ -109,7 +109,7 @@ struct FrameCB {
 	struct vec3 fogColor;
 	float mirrorSide;
   struct mat4 viewAxis;
-	struct vec4 atmFogDistParams;   // x: minDist, y: unused, z: unused, w: density
+	struct vec4 atmFogDistParams;   // x: minDist, y: blend mode (0 std, 1 add, 2 mul), z: unused, w: density
 	struct vec4 atmFogColor;        // rgb, a: master alpha weight
 	struct vec4 atmFogHeightParams; // x: clear, y: full, z: invRange, w: heightFogEnabled
 	struct vec4 atmFogSunParams;    // xyz: dir, w: intensity

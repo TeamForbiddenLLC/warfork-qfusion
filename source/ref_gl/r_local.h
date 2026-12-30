@@ -237,6 +237,7 @@ typedef struct
 
 	mfog_t			*fog_eye;
 	fogSettings_t	activeFog;
+	unsigned int	atmFogSerial;				// bumped whenever activeFog is rebuilt for a view
 	float			skyportalScale;
 
 	unsigned int	numPortalSurfaces;

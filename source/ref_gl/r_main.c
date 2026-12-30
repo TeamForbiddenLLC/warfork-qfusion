@@ -1363,6 +1363,10 @@ void R_RenderView( const refdef_t *fd )
 			memset( &rn.activeFog, 0, sizeof( rn.activeFog ) );
 		}
 
+		/* Invalidate cached per-program atmospheric fog uniforms. */
+		if( ++rn.atmFogSerial == 0 )
+			rn.atmFogSerial = 1;
+
 		R_DrawCoronas();
 
 		if( r_speeds->integer )

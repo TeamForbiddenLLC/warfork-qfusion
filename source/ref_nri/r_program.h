@@ -160,9 +160,15 @@ typedef enum glsl_program_type_s
 
 #define GLSL_SHADER_COMMON_TC_MOD				GLSL_BIT(27)
 
-#define GLSL_SHADER_COMMON_ATM_FOG				GLSL_BIT(28)
-#define GLSL_SHADER_COMMON_ATM_FOG_ADDITIVE		GLSL_BIT(29)
-#define GLSL_SHADER_COMMON_ATM_FOG_MULTIPLICATIVE	GLSL_BIT(30)
+// Atmospheric fog blend modes passed to the shader via frame.atmFogDistParams.y.
+// ATM_FOG_MODE_NONE disables atmospheric fog for the draw.
+enum
+{
+	ATM_FOG_MODE_NONE = -1,
+	ATM_FOG_MODE_STANDARD = 0,
+	ATM_FOG_MODE_ADDITIVE = 1,
+	ATM_FOG_MODE_MULTIPLICATIVE = 2
+};
 
 // no colour attachment bound: the fragment colour output is compiled out (see QF_DEPTH_ONLY in the fragment shaders)
 #define GLSL_SHADER_COMMON_DEPTH_ONLY			GLSL_BIT(31)

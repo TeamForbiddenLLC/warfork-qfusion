@@ -4,7 +4,7 @@
 #include "include/varying_material.glsl"
 
 #include_if(NUM_DLIGHTS) "include/dlights.glsl"
-#include_if(APPLY_FOG) "include/fog.glsl"
+#include "include/fog.glsl"
 #include_if(APPLY_GREYSCALE) "include/greyscale.glsl"
 #include_if(APPLY_OFFSETMAPPING) "include/material_offsetmapping.frag.glsl"
 #include_if(NUM_LIGHTMAPS) "include/material_lightmaps.frag.glsl"
@@ -156,19 +156,22 @@ void main()
 	color.rgb = mix(color.rgb, u_FogColor, fogDensity);
 #endif
 
-#ifdef APPLY_ATM_FOG
 	vec4 atmFog = EvaluateAtmosphericFog(v_WorldPosition, u_ViewOrigin);
-#ifdef APPLY_ATM_FOG_MULTIPLICATIVE
-	/* Multiplicative pass (filter/detail): fade multiplier toward identity (white) */
-	color.rgb = mix(color.rgb, vec3(1.0), atmFog.a);
-#elif defined(APPLY_ATM_FOG_ADDITIVE)
-	/* Additive blending pass: extinguish luminance to black */
-	color.rgb *= (1.0 - atmFog.a);
-#else
-	/* Standard blend/opaque pass: blend towards effective fog color */
-	color.rgb = mix(color.rgb, atmFog.rgb, atmFog.a);
-#endif
-#endif
+	if (u_AtmFogDistParams.y > 1.5)
+	{
+		/* Multiplicative pass (filter/detail): fade multiplier toward identity (white) */
+		color.rgb = mix(color.rgb, vec3(1.0), atmFog.a);
+	}
+	else if (u_AtmFogDistParams.y > 0.5)
+	{
+		/* Additive blending pass: extinguish luminance to black */
+		color.rgb *= (1.0 - atmFog.a);
+	}
+	else
+	{
+		/* Standard blend/opaque pass: blend towards effective fog color */
+		color.rgb = mix(color.rgb, atmFog.rgb, atmFog.a);
+	}
 
 	qf_FragColor = vec4(color);
 }

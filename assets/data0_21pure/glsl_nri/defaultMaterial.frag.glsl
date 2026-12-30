@@ -36,9 +36,7 @@ layout(location = 6) in vec4 v_TexCoord_FogCoord;
 layout(location = 7) in vec3 v_Tangent; 
 layout(location = 8) in vec3 v_Normal; 
 layout(location = 9) in vec3 v_Binormal; 
-#if defined(APPLY_ATM_FOG)
 layout(location = 10) in vec3 v_WorldPosition; 
-#endif 
 
 #ifdef QF_DEPTH_ONLY
 vec4 outFragColor; // no colour attachment: keep it a plain global so the shader has no fragment output
@@ -381,17 +379,22 @@ void main()
 	color.rgb = mix(color.rgb, frame.fogColor, fogDensity);
 #endif
 
-#if defined(APPLY_ATM_FOG)
 	vec4 atmFog = EvaluateAtmosphericFog(v_WorldPosition, frame.viewOrigin);
-	#if defined(APPLY_ATM_FOG_MULTIPLICATIVE)
+	if (frame.atmFogDistParams.y > 1.5)
+	{
 		/* Multiplicative pass (filter/detail): fade multiplier toward identity (white) */
 		color.rgb = mix(color.rgb, vec3(1.0), atmFog.a);
-	#elif defined(APPLY_ATM_FOG_ADDITIVE)
+	}
+	else if (frame.atmFogDistParams.y > 0.5)
+	{
+		/* Additive blending pass: extinguish luminance to black */
 		color.rgb *= (1.0 - atmFog.a);
-	#else
+	}
+	else
+	{
+		/* Standard blend/opaque pass: blend towards effective fog color */
 		color.rgb = mix(color.rgb, atmFog.rgb, atmFog.a);
-	#endif
-#endif
+	}
 
 	outFragColor = vec4(color);
 }

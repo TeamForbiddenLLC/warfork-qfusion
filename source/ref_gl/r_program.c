@@ -58,6 +58,10 @@ typedef struct glsl_program_s
 
 	int				binaryCachePos;
 
+	/* cached atmospheric fog uniform state for this program object */
+	unsigned int	atmFogSerial;
+	int				atmFogMode;
+
 	struct loc_s {
 		int			ModelMatrix,
 					ModelViewMatrix,
@@ -633,9 +637,6 @@ static const glsl_feature_t glsl_features_material[] =
 
 	{ GLSL_SHADER_COMMON_FOG, "#define APPLY_FOG\n#define APPLY_FOG_IN 1\n", "_fog" },
 	{ GLSL_SHADER_COMMON_FOG_RGB, "#define APPLY_FOG_COLOR\n", "_rgb" },
-	{ GLSL_SHADER_COMMON_ATM_FOG, "#define APPLY_ATM_FOG\n", "_atmfog" },
-	{ GLSL_SHADER_COMMON_ATM_FOG_ADDITIVE, "#define APPLY_ATM_FOG_ADDITIVE\n", "_atmadd" },
-	{ GLSL_SHADER_COMMON_ATM_FOG_MULTIPLICATIVE, "#define APPLY_ATM_FOG_MULTIPLICATIVE\n", "_atmmul" },
 
 	{ GLSL_SHADER_COMMON_DLIGHTS_16, "#define NUM_DLIGHTS 16\n", "_dl16" },
 	{ GLSL_SHADER_COMMON_DLIGHTS_12, "#define NUM_DLIGHTS 12\n", "_dl12" },
@@ -801,9 +802,6 @@ static const glsl_feature_t glsl_features_q3a[] =
 
 	{ GLSL_SHADER_COMMON_FOG, "#define APPLY_FOG\n#define APPLY_FOG_IN 1\n", "_fog" },
 	{ GLSL_SHADER_COMMON_FOG_RGB, "#define APPLY_FOG_COLOR\n", "_rgb" },
-	{ GLSL_SHADER_COMMON_ATM_FOG, "#define APPLY_ATM_FOG\n", "_atmfog" },
-	{ GLSL_SHADER_COMMON_ATM_FOG_ADDITIVE, "#define APPLY_ATM_FOG_ADDITIVE\n", "_atmadd" },
-	{ GLSL_SHADER_COMMON_ATM_FOG_MULTIPLICATIVE, "#define APPLY_ATM_FOG_MULTIPLICATIVE\n", "_atmmul" },
 
 	{ GLSL_SHADER_COMMON_DLIGHTS_16, "#define NUM_DLIGHTS 16\n", "_dl16" },
 	{ GLSL_SHADER_COMMON_DLIGHTS_12, "#define NUM_DLIGHTS 12\n", "_dl12" },
@@ -871,9 +869,6 @@ static const glsl_feature_t glsl_features_celshade[] =
 
 	{ GLSL_SHADER_COMMON_FOG, "#define APPLY_FOG\n#define APPLY_FOG_IN 1\n", "_fog" },
 	{ GLSL_SHADER_COMMON_FOG_RGB, "#define APPLY_FOG_COLOR\n", "_rgb" },
-	{ GLSL_SHADER_COMMON_ATM_FOG, "#define APPLY_ATM_FOG\n", "_atmfog" },
-	{ GLSL_SHADER_COMMON_ATM_FOG_ADDITIVE, "#define APPLY_ATM_FOG_ADDITIVE\n", "_atmadd" },
-	{ GLSL_SHADER_COMMON_ATM_FOG_MULTIPLICATIVE, "#define APPLY_ATM_FOG_MULTIPLICATIVE\n", "_atmmul" },
 
 	{ GLSL_SHADER_COMMON_INSTANCED_TRANSFORMS, "#define APPLY_INSTANCED_TRANSFORMS\n", "_instanced" },
 	{ GLSL_SHADER_COMMON_INSTANCED_ATTRIB_TRANSFORMS, "#define APPLY_INSTANCED_TRANSFORMS\n#define APPLY_INSTANCED_ATTRIB_TRANSFORMS\n", "_instanced_va" },
@@ -1465,7 +1460,7 @@ static bool RF_LoadShaderFromFile_r( glslParser_t *parser, const char *fileName,
 			token += 12;
 
 			ignore_include = true;
-			if( ( !Q_stricmp( token, "APPLY_FOG)" ) && (features & (GLSL_SHADER_COMMON_FOG | GLSL_SHADER_COMMON_ATM_FOG)) ) ||
+			if( ( !Q_stricmp( token, "APPLY_FOG)" ) && (features & GLSL_SHADER_COMMON_FOG) ) ||
 
 				( !Q_stricmp( token, "NUM_DLIGHTS)" ) && (features & GLSL_SHADER_COMMON_DLIGHTS) ) ||
 
@@ -1659,13 +1654,6 @@ static int RP_RegisterProgramBinary( int type, const char *name, const char *def
 	if( type <= GLSL_PROGRAM_TYPE_NONE || type >= GLSL_PROGRAM_TYPE_MAXTYPE ) {
 		TracyCZoneEnd( ctx );
 		return 0;
-	}
-
-	/* Atmospheric fog is only supported on MATERIAL, Q3A, and CELSHADE program types.
-	 * Strip ATM fog bits for other types (distortion, outline, shadowmap, etc.) to avoid
-	 * duplicate cache entries and unneeded shader includes. */
-	if( type != GLSL_PROGRAM_TYPE_MATERIAL && type != GLSL_PROGRAM_TYPE_Q3A_SHADER && type != GLSL_PROGRAM_TYPE_CELSHADE ) {
-		features &= ~( GLSL_SHADER_COMMON_ATM_FOG | GLSL_SHADER_COMMON_ATM_FOG_ADDITIVE | GLSL_SHADER_COMMON_ATM_FOG_MULTIPLICATIVE );
 	}
 
 	assert( !deforms || deformsKey );
@@ -2292,16 +2280,30 @@ void RP_UpdateFogUniforms( int elem, byte_vec4_t color, float clearDist, float o
 /*
 * RP_UpdateAtmosphericFogUniforms
 */
-void RP_UpdateAtmosphericFogUniforms( int elem, const fogSettings_t *fog )
+void RP_UpdateAtmosphericFogUniforms( int elem, const fogSettings_t *fog, int mode )
 {
 	glsl_program_t *program = r_glslprograms + elem - 1;
 	GLfloat zero4[4] = { 0, 0, 0, 0 };
+	int effectiveMode = ATM_FOG_MODE_NONE;
 
-	if( !fog || !fog->enabled )
+	if( fog && fog->enabled && mode >= ATM_FOG_MODE_STANDARD && mode <= ATM_FOG_MODE_MULTIPLICATIVE )
+		effectiveMode = mode;
+
+	/* Program objects keep their uniform state across binds, so only re-upload
+	 * when the view's fog configuration or the pass blend mode actually changes. */
+	if( program->atmFogSerial == rn.atmFogSerial && program->atmFogMode == effectiveMode )
+		return;
+
+	program->atmFogSerial = rn.atmFogSerial;
+	program->atmFogMode = effectiveMode;
+
+	if( effectiveMode == ATM_FOG_MODE_NONE )
 	{
 		/* Disable by zeroing the master alpha */
 		if( program->loc.AtmFog.AtmFogColor >= 0 )
 			qglUniform4fvARB( program->loc.AtmFog.AtmFogColor, 1, zero4 );
+		if( program->loc.AtmFog.AtmFogDistParams >= 0 )
+			qglUniform4fvARB( program->loc.AtmFog.AtmFogDistParams, 1, zero4 );
 		return;
 	}
 
@@ -2311,7 +2313,7 @@ void RP_UpdateAtmosphericFogUniforms( int elem, const fogSettings_t *fog )
 
 	if( program->loc.AtmFog.AtmFogDistParams >= 0 )
 		qglUniform4fARB( program->loc.AtmFog.AtmFogDistParams,
-			fog->minDist, 0.0f, 0.0f, fog->density );
+			fog->minDist, (float)effectiveMode, 0.0f, fog->density );
 
 	if( program->loc.AtmFog.AtmFogHeightParams >= 0 )
 	{
