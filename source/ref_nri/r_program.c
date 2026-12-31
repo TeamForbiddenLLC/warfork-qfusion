@@ -1165,8 +1165,9 @@ void RP_BindPipeline( struct FrameState_s *cmd, struct pipeline_hash_s *pipeline
 			// error for a depth write with no depth attachment. RICompareOpToMTL maps NONE -> ALWAYS (Metal
 			// has no separate enable), so both conditions have to gate the write flag here instead.
 			const bool hasDepth = ( desc->depthFormat != RI_FORMAT_UNKNOWN );
-			const bool depthWrite = desc->depthWrite && hasDepth && ( desc->compareFunc != RI_COMPARE_NONE );
-			mtlc_render_command_encoder_set_depth_stencil_state( enc, __RP_MTLResolveDepthState( (enum RICompareFunc_e)desc->compareFunc, depthWrite ) );
+			const enum RICompareFunc_e compareFunc = hasDepth ? (enum RICompareFunc_e)desc->compareFunc : RI_COMPARE_NONE;
+			const bool depthWrite = hasDepth && desc->depthWrite && ( compareFunc != RI_COMPARE_NONE );
+			mtlc_render_command_encoder_set_depth_stencil_state( enc, __RP_MTLResolveDepthState( compareFunc, depthWrite ) );
 
 			mtlc_render_command_encoder_set_cull_mode( enc, RICullModeToMTL( (enum RICullMode_e)desc->cullMode ) );
 			// Same choice the VK arm bakes into rasterizationState.frontFace; Metal defaults to clockwise.

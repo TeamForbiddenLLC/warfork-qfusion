@@ -50,10 +50,11 @@ static int __VK_InitGraphicsPipeline( struct RIDevice_s *dev, const struct RIGra
 	VkPipelineMultisampleStateCreateInfo multisampleState = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
 	multisampleState.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
+	const bool hasDepth = ( desc->depthFormat != (uint32_t)RI_FORMAT_UNKNOWN );
 	VkPipelineDepthStencilStateCreateInfo depthStencilState = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
-	depthStencilState.depthTestEnable = desc->depthCompare != RI_COMPARE_NONE;
-	depthStencilState.depthWriteEnable = desc->depthWrite;
-	depthStencilState.depthCompareOp = ri_vk_RICompareOpToVK( desc->depthCompare );
+	depthStencilState.depthTestEnable = hasDepth && ( desc->depthCompare != RI_COMPARE_NONE );
+	depthStencilState.depthWriteEnable = hasDepth && desc->depthWrite;
+	depthStencilState.depthCompareOp = hasDepth ? ri_vk_RICompareOpToVK( desc->depthCompare ) : VK_COMPARE_OP_ALWAYS;
 	depthStencilState.minDepthBounds = 0.0f;
 	depthStencilState.maxDepthBounds = 1.0f;
 
