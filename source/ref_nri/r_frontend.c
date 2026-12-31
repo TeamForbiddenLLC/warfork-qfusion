@@ -329,6 +329,13 @@ rserr_t RF_Init( const char *applicationName, const char *screenshotPrefix, int 
 	deviceInit.enableAccelStructures = r_accelStructures->integer != 0;
 	InitRIDevice( &deviceInit, &rsh.device );
 
+	// Apply texture filtering cvars before creating any samplers or built-in images; Cvar_Get does
+	// not set modified=true on already-existing cvars across vid_ref switches / vid_restart.
+	R_TextureMode( r_texturemode->string );
+	r_texturemode->modified = false;
+	R_AnisotropicFilter( r_texturefilter->integer );
+	r_texturefilter->modified = false;
+
 	rf.applicationName = R_CopyString( applicationName );
 	rf.screenshotPrefix = R_CopyString( screenshotPrefix );
 	rf.startupColor = startupColor;
@@ -452,7 +459,7 @@ rserr_t RF_SetMode( int x, int y, int width, int height, int displayFrequency, b
 			Com_Printf( S_COLOR_RED "RF_SetMode: failed to create the swapchain\n" );
 			return rserr_unknown;
 		}
-		rsh.postProcessingSampler = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( IT_NOFILTERING ) );
+		rsh.postProcessingSampler = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( IT_NOMIPMAP | IT_CLAMP ) );
 
 		__R_CreateSwapchainAttachments();
 	}
@@ -496,6 +503,12 @@ void RF_Shutdown( bool verbose )
 
 	// drain any in-flight frame work before tearing the timeline down
 	RITimelineWait( &rsh.device, &rsh.frameTimeline, RITimelinePending( &rsh.frameTimeline ) );
+	if( rsh.screenshot.state == CAPTURE_STATE_FINISH_SCREENSHOT ) {
+		R_CaptureFinishScreenshot();
+	} else if( rsh.screenshot.state == CAPTURE_STATE_RECORD_SCREENSHOT ) {
+		qStrFree( &rsh.screenshot.single.path );
+		rsh.screenshot.state = CAPTURE_STATE_NONE;
+	}
 	FreeRITimeline( &rsh.device, &rsh.frameTimeline );
 	FreeRIGpuProfiler( &rsh.device, &rsh.gpuProfiler );
 	FreeRICommandRingBuffer( &rsh.device, &rsh.graphicsCmdRing );
@@ -643,7 +656,6 @@ static void __R_GpuProfilerBeginFrame( void )
 void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 {
 	TracyCZoneN( ctx, "RF_BeginFrame", 1 );
-	RF_CheckCvars();
 
 	// A screenshot recorded in an earlier frame is saved once the GPU has actually run the copy. Polling
 	// here keeps the capture off the frame's critical path.
@@ -705,6 +717,9 @@ void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 	if( !RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		{
 			RIDrainFreeList( &rsh.device, &activeSet->freeList );
+			// Run cvar checks AFTER draining the retired freeList so any sampler retired by
+			// R_TextureMode / R_AnisotropicFilter is deferred until this frame's fence completes.
+			RF_CheckCvars();
 			RIResetScratchAlloc( &rsh.device, &activeSet->uboScratchAlloc );
 			rsh.swapchainIndex = RISwapchainAcquireNextTexture( &rsh.device, &rsh.swapchain );
 #if ( DEVICE_IMPL_VULKAN )
@@ -787,6 +802,9 @@ void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 			// Balances objc_autoreleasePoolPop in RF_EndFrame; must wrap nextDrawable (see s_mtlFramePool note).
 			s_mtlFramePool = objc_autoreleasePoolPush();
 			RIDrainFreeList( &rsh.device, &activeSet->freeList );
+			// Run cvar checks AFTER draining the retired freeList so any sampler retired by
+			// R_TextureMode / R_AnisotropicFilter is deferred until this frame's fence completes.
+			RF_CheckCvars();
 			RIResetScratchAlloc( &rsh.device, &activeSet->uboScratchAlloc );
 			rsh.swapchainIndex = RISwapchainAcquireNextTexture( &rsh.device, &rsh.swapchain );
 
@@ -916,7 +934,7 @@ void RF_EndFrame( void )
 				VkSemaphoreSubmitInfo secondarySignal = {
 					.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
 					.semaphore = rsh.secondary[i].vk.semaphore,
-					.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+					.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT
 				};
 
 				VkSubmitInfo2 submitInfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
@@ -948,7 +966,7 @@ void RF_EndFrame( void )
 				extraWaits[numExtraWaits++] = (VkSemaphoreSubmitInfo){
 					.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
 					.semaphore = rsh.secondary[i].vk.semaphore,
-					.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+					.stageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
 				};
 			}
 

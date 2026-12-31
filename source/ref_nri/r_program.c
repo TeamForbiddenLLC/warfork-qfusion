@@ -1165,8 +1165,9 @@ void RP_BindPipeline( struct FrameState_s *cmd, struct pipeline_hash_s *pipeline
 			// error for a depth write with no depth attachment. RICompareOpToMTL maps NONE -> ALWAYS (Metal
 			// has no separate enable), so both conditions have to gate the write flag here instead.
 			const bool hasDepth = ( desc->depthFormat != RI_FORMAT_UNKNOWN );
-			const bool depthWrite = desc->depthWrite && hasDepth && ( desc->compareFunc != RI_COMPARE_NONE );
-			mtlc_render_command_encoder_set_depth_stencil_state( enc, __RP_MTLResolveDepthState( (enum RICompareFunc_e)desc->compareFunc, depthWrite ) );
+			const enum RICompareFunc_e compareFunc = hasDepth ? (enum RICompareFunc_e)desc->compareFunc : RI_COMPARE_NONE;
+			const bool depthWrite = hasDepth && desc->depthWrite && ( compareFunc != RI_COMPARE_NONE );
+			mtlc_render_command_encoder_set_depth_stencil_state( enc, __RP_MTLResolveDepthState( compareFunc, depthWrite ) );
 
 			mtlc_render_command_encoder_set_cull_mode( enc, RICullModeToMTL( (enum RICullMode_e)desc->cullMode ) );
 			// Same choice the VK arm bakes into rasterizationState.frontFace; Metal defaults to clockwise.
@@ -1186,6 +1187,10 @@ void RP_BindPipeline( struct FrameState_s *cmd, struct pipeline_hash_s *pipeline
 Q_COMPILE_ASSERT_MSG( MAX_ATTRIBUTES <= RI_MAX_VERTEX_ATTRIBUTES, "attributes don't fit RIGraphicsPipelineDesc_s" );
 Q_COMPILE_ASSERT_MSG( RP_DEFAULT_ATTRIB_STREAM < RI_MAX_VERTEX_BINDINGS, "streams don't fit RIGraphicsPipelineDesc_s" );
 Q_COMPILE_ASSERT_MSG( MAX_COLOR_ATTACHMENTS <= RI_MAX_COLOR_ATTACHMENTS, "color attachments don't fit RIGraphicsPipelineDesc_s" );
+#if ( DEVICE_IMPL_VULKAN )
+Q_COMPILE_ASSERT_MSG( R_DESCRIPTOR_SET_MAX <= Q_ARRAY_COUNT( ( (struct RICmd_s *)0 )->vk.boundDescriptorSets ), "R_DESCRIPTOR_SET_MAX exceeds RICmd_s.vk.boundDescriptorSets" );
+Q_COMPILE_ASSERT_MSG( MAX_VERTEX_BINDINGS <= Q_ARRAY_COUNT( ( (struct RICmd_s *)0 )->vk.boundVertexBuffers ), "MAX_VERTEX_BINDINGS exceeds RICmd_s.vk.boundVertexBuffers" );
+#endif
 
 // Translates the frontend's draw state into what a pipeline for this program is built from. Returns true
 // when the vertex input includes the default-attribute stream.
@@ -1574,25 +1579,50 @@ void RP_BindDescriptorSets( struct RIDevice_s *device, struct FrameState_s *cmd,
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		{
+			struct {
+				const struct descriptor_reflection_s *refl;
+				uint16_t bindingIdx;
+			} setEntries[R_DESCRIPTOR_SET_MAX][DESCRIPTOR_MAX_BINDINGS];
+			uint32_t setCounts[R_DESCRIPTOR_SET_MAX] = { 0 };
+			hash_t setHashes[R_DESCRIPTOR_SET_MAX] = { HASH_INITIAL_VALUE, HASH_INITIAL_VALUE, HASH_INITIAL_VALUE, HASH_INITIAL_VALUE };
+
+			// Single pass over bindings: reflect once, bucket by set, and compute per-set hashes.
+			for( size_t i = 0; i < numDescriptorData; i++ ) {
+				if( RI_IsEmptyDescriptor( &bindings[i].descriptor ) )
+					continue;
+				const struct descriptor_reflection_s *refl = __ReflectDescriptorSet( program, &bindings[i].handle );
+				if( !refl || refl->set >= R_DESCRIPTOR_SET_MAX || __DescriptorOffsetOutOfRange( program, refl, &bindings[i] ) )
+					continue;
+				const uint32_t s = refl->set;
+				assert( setCounts[s] < DESCRIPTOR_MAX_BINDINGS );
+				if( setCounts[s] >= DESCRIPTOR_MAX_BINDINGS )
+					continue;
+				setEntries[s][setCounts[s]].refl = refl;
+				setEntries[s][setCounts[s]].bindingIdx = (uint16_t)i;
+				setCounts[s]++;
+
+				hash_t h = setHashes[s];
+				h = hash_u64( h, refl->hash );
+				assert( bindings[i].descriptor.cookie != 0 ); // the cookie can't be 0
+				h = hash_u64( h, bindings[i].descriptor.cookie );
+				// Fold in the array element: the same descriptor bound at a different dstArrayElement
+				// is a distinct set contents, so it must not hash to (and reuse) the same cached set.
+				h = hash_u64( h, bindings[i].registerOffset );
+				setHashes[s] = h;
+			}
+
+			if( cmd->handle.vk.boundPipelineLayout != program->vk.pipelineLayout ) {
+				cmd->handle.vk.boundPipelineLayout = program->vk.pipelineLayout;
+				memset( cmd->handle.vk.boundDescriptorSets, 0, sizeof( cmd->handle.vk.boundDescriptorSets ) );
+			}
+
 			size_t numWrites = 0;
 			VkWriteDescriptorSet descriptorWrite[32]; // write 32 descriptors at once
 			// Parallel storage for acceleration-structure writes: the VkWriteDescriptorSetAccelerationStructureKHR
 			// chained via pNext must outlive the batch, so it is kept at the same index as its descriptorWrite entry.
 			VkWriteDescriptorSetAccelerationStructureKHR accelWrites[32];
 			for( uint32_t setIndex = 0; setIndex < R_DESCRIPTOR_SET_MAX; setIndex++ ) {
-				hash_t hash = HASH_INITIAL_VALUE;
-				for( size_t i = 0; i < numDescriptorData; i++ ) {
-					const struct descriptor_reflection_s *refl = __ReflectDescriptorSet( program, &bindings[i].handle );
-					if( !refl || setIndex != refl->set || RI_IsEmptyDescriptor( &bindings[i].descriptor ) ||
-						__DescriptorOffsetOutOfRange( program, refl, &bindings[i] ) )
-						continue;
-					hash = hash_u64( hash, refl->hash );
-					assert(bindings[i].descriptor.cookie != 0); // the cookie can't be 0
-					hash = hash_u64( hash, bindings[i].descriptor.cookie );
-					// Fold in the array element: the same descriptor bound at a different dstArrayElement
-					// is a distinct set contents, so it must not hash to (and reuse) the same cached set.
-					hash = hash_u64( hash, bindings[i].registerOffset );
-				}
+				const hash_t hash = setHashes[setIndex];
 #if !defined( NDEBUG )
 				// A non-array binding the shader reflects but the caller never wrote is read as an undefined
 				// descriptor (VUID-vkCmdDrawIndexed-None-08114). Report each one once per program rather than
@@ -1609,19 +1639,17 @@ void RP_BindDescriptorSets( struct RIDevice_s *device, struct FrameState_s *cmd,
 					program->reportedUnwrittenBindings |= ( 1ull << r );
 					Com_Printf( S_COLOR_YELLOW "RP_BindDescriptorSets(%s): set %u binding %u is used by the shader but was never written%s\n",
 								program->name ? program->name : "?", setIndex, (unsigned)refl->baseRegisterIndex,
-								hash == HASH_INITIAL_VALUE ? " (nothing was supplied for this set, so it is never bound)" : "" );
+								setCounts[setIndex] == 0 ? " (nothing was supplied for this set, so it is never bound)" : "" );
 				}
 #endif
-				if( hash == HASH_INITIAL_VALUE )
+				if( setCounts[setIndex] == 0 )
 					continue;
 				struct glsl_program_descriptor_s *info = &program->programDescriptors[setIndex];
 				struct descriptor_set_result_s result = ResolveDescriptorSet( &rsh.device, &info->alloc, rsh.frameSetCount, hash );
 				if( !result.found ) {
-					for( size_t i = 0; i < numDescriptorData; i++ ) {
-						const struct descriptor_reflection_s *refl = __ReflectDescriptorSet( program, &bindings[i].handle );
-						if( !refl || setIndex != refl->set || RI_IsEmptyDescriptor( &bindings[i].descriptor ) ||
-						__DescriptorOffsetOutOfRange( program, refl, &bindings[i] ) )
-							continue;
+					for( uint32_t e = 0; e < setCounts[setIndex]; e++ ) {
+						const struct descriptor_reflection_s *refl = setEntries[setIndex][e].refl;
+						const size_t i = setEntries[setIndex][e].bindingIdx;
 
 						if( numWrites == Q_ARRAY_COUNT( descriptorWrite ) ) {
 							vkUpdateDescriptorSets( device->vk.device, numWrites, descriptorWrite, 0, NULL );
@@ -1674,7 +1702,10 @@ void RP_BindDescriptorSets( struct RIDevice_s *device, struct FrameState_s *cmd,
 					numWrites = 0;
 				}
 				VkDescriptorSet vkDescriptorSet = result.set->vk.handle;
-				vkCmdBindDescriptorSets( cmd->handle.vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program->vk.pipelineLayout, setIndex, 1, &vkDescriptorSet, 0, NULL );
+				if( cmd->handle.vk.boundDescriptorSets[setIndex] != vkDescriptorSet ) {
+					vkCmdBindDescriptorSets( cmd->handle.vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program->vk.pipelineLayout, setIndex, 1, &vkDescriptorSet, 0, NULL );
+					cmd->handle.vk.boundDescriptorSets[setIndex] = vkDescriptorSet;
+				}
 			}
 		}
 	}
@@ -1985,20 +2016,25 @@ void _vk__descriptorSetAlloc( struct RIDevice_s *device, struct DescriptorSetAll
 		descriptorPoolSize[descriptorPoolLen++] = (VkDescriptorPoolSize){ VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, programDescriptor->accelerationStructureMaxNum * DESCRIPTOR_MAX_SIZE };
 	assert( descriptorPoolLen <= Q_ARRAY_COUNT( descriptorPoolSize ) );
 	const VkDescriptorPoolCreateInfo info = {
-		VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, DESCRIPTOR_MAX_SIZE, descriptorPoolLen, descriptorPoolSize };
+		VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, DESCRIPTOR_MAX_SIZE, descriptorPoolLen, descriptorPoolSize };
 	struct descriptor_pool_alloc_slot_s poolSlot = { 0 };
 	VK_WrapResult( vkCreateDescriptorPool( device->vk.device, &info, NULL, &poolSlot.vk.handle ) );
 	arrpush( alloc->pools, poolSlot );
 
+	assert( programDescriptor->vk.setLayout != VK_NULL_HANDLE );
+	VkDescriptorSetLayout layouts[DESCRIPTOR_MAX_SIZE];
+	VkDescriptorSet sets[DESCRIPTOR_MAX_SIZE];
+	for( size_t i = 0; i < DESCRIPTOR_MAX_SIZE; i++ ) {
+		layouts[i] = programDescriptor->vk.setLayout;
+	}
+	VkDescriptorSetAllocateInfo allocInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+	allocInfo.descriptorPool = poolSlot.vk.handle;
+	allocInfo.descriptorSetCount = DESCRIPTOR_MAX_SIZE;
+	allocInfo.pSetLayouts = layouts;
+	VK_WrapResult( vkAllocateDescriptorSets( device->vk.device, &allocInfo, sets ) );
 	for( size_t i = 0; i < DESCRIPTOR_MAX_SIZE; i++ ) {
 		struct descriptor_set_slot_s *slot = AllocDescriptorsetSlot( alloc );
-		VkDescriptorSetAllocateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-		info.pNext = NULL;
-		info.descriptorPool = poolSlot.vk.handle;
-		info.descriptorSetCount = 1;
-		assert( programDescriptor->vk.setLayout != VK_NULL_HANDLE );
-		info.pSetLayouts = &programDescriptor->vk.setLayout;
-		VK_WrapResult( vkAllocateDescriptorSets( device->vk.device, &info, &slot->vk.handle ) );
+		slot->vk.handle = sets[i];
 		arrpush( alloc->reservedSlots, slot );
 	}
 }

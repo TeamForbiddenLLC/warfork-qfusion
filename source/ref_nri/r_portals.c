@@ -168,9 +168,10 @@ void R_ShutdownPortals()
 	}
 }
 
-static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int width, int height, bool filtered) {
+static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int width, int height, bool noFiltering) {
 	assert( Q_ARRAY_COUNT( rsh.portalFBs ) >= MAX_PORTAL_TEXTURES );
 	assert(cmd->parent != NULL);
+	const int samplerFlags = noFiltering ? ( IT_NOFILTERING | IT_CLAMP ) : ( IT_NOMIPMAP | IT_CLAMP );
 	struct portal_fb_s *bestFB = NULL;
 	for( size_t i = 0; i < MAX_PORTAL_TEXTURES; i++ ) {
 		struct portal_fb_s *portalFB = &rsh.portalFBs[i];
@@ -179,7 +180,7 @@ static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int 
 		}
 		if( IsRITextureValid( &portalFB->colorTexture ) ) {
 			if( portalFB->width == width && portalFB->height == height ) {
-				portalFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( filtered ? 0 : IT_NOFILTERING ) );
+				portalFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( samplerFlags ) );
 				assert( !RI_IsEmptyDescriptor( &portalFB->samplerDescriptor ) );
 				portalFB->frameNum = rsh.frameSetCount;
 				return portalFB;
@@ -188,7 +189,7 @@ static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int 
 		bestFB = portalFB;
   }
   if( bestFB ) {
-	  bestFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( filtered ? 0 : IT_NOFILTERING ) );
+	  bestFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( samplerFlags ) );
 	  assert( !RI_IsEmptyDescriptor( &bestFB->samplerDescriptor ) );
 	  bestFB->frameNum = rsh.frameSetCount;
 	  bestFB->width = width;
@@ -449,6 +450,10 @@ setup_and_render:
 	{
 		int capW = rsc.refdef.width;
 		int capH = rsc.refdef.height;
+		if( r_portalmaps_maxtexsize->integer > 0 ) {
+			capW = min( capW, r_portalmaps_maxtexsize->integer );
+			capH = min( capH, r_portalmaps_maxtexsize->integer );
+		}
 
 		if( portalSurface->portalmip > 0 ) {
 			int shift = min( portalSurface->portalmip, 8 );
@@ -456,7 +461,7 @@ setup_and_render:
 			capH = max( PORTALMIP_MIN_SIZE, capH >> shift );
 		}
 
-		struct portal_fb_s *const fb = __ResolvePortalSurface( &sub, capW, capH, ( shader->flags & SHADER_NO_TEX_FILTERING ) );
+		struct portal_fb_s *const fb = __ResolvePortalSurface( &sub, capW, capH, ( shader->flags & SHADER_NO_TEX_FILTERING ) != 0 );
 		portalTexures[captureTextureId] = fb;
 
 		if(fb == NULL) {
@@ -488,20 +493,26 @@ setup_and_render:
 		enum RI_Format_e attachments[] = { PortalTextureFormat };
 		FR_ConfigurePipelineAttachment( &sub.pipeline, attachments, Q_ARRAY_COUNT( attachments ), PortalTextureDepthFormat );
 
-		// Transition the portal framebuffer's depth + color into write attachments before rendering.
-		RICmdImageBarrier( &rsh.device, &sub.handle, &( struct RIImageBarrier_s ){
-			.texture = &fb->depthTexture,
-			.before = RI_RESOURCE_STATE_UNDEFINED,
-			.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
-			.after = RI_RESOURCE_STATE_DEPTH_WRITE,
-			.aspect = RI_BARRIER_ASPECT_DEPTH,
-		} );
-		RICmdImageBarrier( &rsh.device, &sub.handle, &( struct RIImageBarrier_s ){
-			.texture = &fb->colorTexture,
-			.before = RI_RESOURCE_STATE_UNDEFINED,
-			.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
-			.after = RI_RESOURCE_STATE_RENDER_TARGET,
-			.aspect = RI_BARRIER_ASPECT_COLOR,
+		// Transition the portal framebuffer's depth + color into write attachments in one batched barrier.
+		const struct RIImageBarrier_s portalBarriers[2] = {
+			{
+				.texture = &fb->depthTexture,
+				.before = RI_RESOURCE_STATE_UNDEFINED,
+				.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
+				.after = RI_RESOURCE_STATE_DEPTH_WRITE,
+				.aspect = RI_BARRIER_ASPECT_DEPTH,
+			},
+			{
+				.texture = &fb->colorTexture,
+				.before = RI_RESOURCE_STATE_UNDEFINED,
+				.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
+				.after = RI_RESOURCE_STATE_RENDER_TARGET,
+				.aspect = RI_BARRIER_ASPECT_COLOR,
+			},
+		};
+		RICmdBarrier( &rsh.device, &sub.handle, &( struct RIBarrierGroupDesc_s ){
+			.imageBarriers = portalBarriers,
+			.numImageBarriers = Q_ARRAY_COUNT( portalBarriers ),
 		} );
 		{
 			enum RI_Format_e attachments[] = { PortalTextureFormat };

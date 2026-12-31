@@ -575,8 +575,58 @@ r_glslfeat_t RB_TcGenToProgramFeatures( int tcgen, vec_t *tcgenVec, mat4_t texMa
 	return programFeatures;
 }
 
+static struct {
+	bool initialized;
+	struct glsl_descriptor_handle_s u_BaseTexture;
+	struct glsl_descriptor_handle_s u_BaseSampler;
+	struct glsl_descriptor_handle_s u_NormalTexture;
+	struct glsl_descriptor_handle_s u_NormalSampler;
+	struct glsl_descriptor_handle_s u_GlossTexture;
+	struct glsl_descriptor_handle_s u_GlossSampler;
+	struct glsl_descriptor_handle_s u_DecalTexture;
+	struct glsl_descriptor_handle_s u_DecalSampler;
+	struct glsl_descriptor_handle_s u_EntityDecalTexture;
+	struct glsl_descriptor_handle_s u_EntityDecalSampler;
+	struct glsl_descriptor_handle_s u_DepthTexture;
+	struct glsl_descriptor_handle_s u_DepthSampler;
+	struct glsl_descriptor_handle_s lightmapTextureSample;
+	struct glsl_descriptor_handle_s lightmapTexture;
+	struct glsl_descriptor_handle_s lights;
+	struct glsl_descriptor_handle_s bones;
+	struct glsl_descriptor_handle_s pass;
+	struct glsl_descriptor_handle_s frame;
+	struct glsl_descriptor_handle_s obj;
+} s_dh;
+
+static inline void __RB_EnsureDescHandles( void )
+{
+	if( s_dh.initialized )
+		return;
+	s_dh.u_BaseTexture = Create_DescriptorHandle( "u_BaseTexture" );
+	s_dh.u_BaseSampler = Create_DescriptorHandle( "u_BaseSampler" );
+	s_dh.u_NormalTexture = Create_DescriptorHandle( "u_NormalTexture" );
+	s_dh.u_NormalSampler = Create_DescriptorHandle( "u_NormalSampler" );
+	s_dh.u_GlossTexture = Create_DescriptorHandle( "u_GlossTexture" );
+	s_dh.u_GlossSampler = Create_DescriptorHandle( "u_GlossSampler" );
+	s_dh.u_DecalTexture = Create_DescriptorHandle( "u_DecalTexture" );
+	s_dh.u_DecalSampler = Create_DescriptorHandle( "u_DecalSampler" );
+	s_dh.u_EntityDecalTexture = Create_DescriptorHandle( "u_EntityDecalTexture" );
+	s_dh.u_EntityDecalSampler = Create_DescriptorHandle( "u_EntityDecalSampler" );
+	s_dh.u_DepthTexture = Create_DescriptorHandle( "u_DepthTexture" );
+	s_dh.u_DepthSampler = Create_DescriptorHandle( "u_DepthSampler" );
+	s_dh.lightmapTextureSample = Create_DescriptorHandle( "lightmapTextureSample" );
+	s_dh.lightmapTexture = Create_DescriptorHandle( "lightmapTexture" );
+	s_dh.lights = Create_DescriptorHandle( "lights" );
+	s_dh.bones = Create_DescriptorHandle( "bones" );
+	s_dh.pass = Create_DescriptorHandle( "pass" );
+	s_dh.frame = Create_DescriptorHandle( "frame" );
+	s_dh.obj = Create_DescriptorHandle( "obj" );
+	s_dh.initialized = true;
+}
+
 void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *pass, int programType )
 {
+	__RB_EnsureDescHandles();
 	size_t descriptorCount = 0;
 	struct glsl_descriptor_binding_s descriptors[64] = { 0 };
 	r_glslfeat_t programFeatures = 0;
@@ -761,7 +811,7 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 					if( rgbgenfunc->type == SHADER_FUNC_NOISE ) {
 						adjust = __BackendGetNoiseValue( 0, 0, 0, ( rb.currentShaderTime + rgbgenfunc->args[2] ) * rgbgenfunc->args[3] );
 					} else {
-						adjust = __Shader_Func( rgbgenfunc->type, rb.currentShaderTime * rgbgenfunc->args[3] + rgbgenfunc->args[2] ) * rgbgenfunc->args[1] + rgbgenfunc->args[0];
+						adjust = __Shader_Func( rgbgenfunc->type, rb.currentShaderTime * rgbgenfunc->args[3] + rgbgenfunc->args[2] );
 					}
 					adjust = adjust * rgbgenfunc->args[1] + rgbgenfunc->args[0];
 				}
@@ -859,7 +909,7 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 		assert( rb.bonesData.numBones <= 128 );
 		memcpy( dualQuatCB.bones, rb.bonesData.dualQuats, sizeof( struct dualQuat8 ) * rb.bonesData.numBones );
 		UpdateFrameUBO( cmd, &cmd->uboBoneObject, &dualQuatCB, sizeof( struct dualQuat8 ) * rb.bonesData.numBones );
-		descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboBoneObject, .handle = Create_DescriptorHandle( "bones" ) };
+		descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboBoneObject, .handle = s_dh.bones };
 	}
 
 	// if(rb.currentDlightBits) {
@@ -959,13 +1009,13 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 				// }
 				if( pass->flags & SHADERPASS_PORTALMAP && rb.currentPortalSurface && rb.currentPortalSurface->portalfbs[0] ) {
 					descriptors[descriptorCount++] =
-						(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->colorDescriptor, .handle = Create_DescriptorHandle( "u_BaseTexture" ) };
+						(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->colorDescriptor, .handle = s_dh.u_BaseTexture };
 
 					descriptors[descriptorCount++] =
-						(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->samplerDescriptor, .handle = Create_DescriptorHandle( "u_BaseSampler" ) };
+						(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->samplerDescriptor, .handle = s_dh.u_BaseSampler };
 				} else {
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = base->binding, .handle = Create_DescriptorHandle( "u_BaseTexture" ) };
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = base->samplerBinding, .handle = Create_DescriptorHandle( "u_BaseSampler" ) };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = base->binding, .handle = s_dh.u_BaseTexture };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = base->samplerBinding, .handle = s_dh.u_BaseSampler };
 				}
 
 				// convert rgbgen and alphagen to GLSL feature defines
@@ -973,13 +1023,13 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 				RB_SetShaderpassState_2( cmd, pass->flags );
 
 				// we only send S-vectors to GPU and recalc T-vectors as cross product
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = normalmap->binding, .handle = Create_DescriptorHandle( "u_NormalTexture" ) };
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = normalmap->samplerBinding, .handle = Create_DescriptorHandle( "u_NormalSampler" ) };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = normalmap->binding, .handle = s_dh.u_NormalTexture };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = normalmap->samplerBinding, .handle = s_dh.u_NormalSampler };
 
 				if( glossmap && glossIntensity ) {
 					programFeatures |= GLSL_SHADER_MATERIAL_SPECULAR;
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = glossmap->binding, .handle = Create_DescriptorHandle( "u_GlossTexture" ) };
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = glossmap->samplerBinding, .handle = Create_DescriptorHandle( "u_GlossSampler" ) };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = glossmap->binding, .handle = s_dh.u_GlossTexture };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = glossmap->samplerBinding, .handle = s_dh.u_GlossSampler };
 				}
 
 				if( applyDecal ) {
@@ -994,8 +1044,8 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 							programFeatures |= GLSL_SHADER_MATERIAL_DECAL_ADD;
 					}
 
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = decalmap->binding, .handle = Create_DescriptorHandle( "u_DecalTexture" ) };
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = decalmap->samplerBinding, .handle = Create_DescriptorHandle( "u_DecalSampler" ) };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = decalmap->binding, .handle = s_dh.u_DecalTexture };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = decalmap->samplerBinding, .handle = s_dh.u_DecalSampler };
 				}
 
 				if( entdecalmap ) {
@@ -1007,8 +1057,8 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 
 					// RB_BindImage( 4, entdecalmap ); // decal
 					// DescSimple_WriteImage( &materialDesc, 4, entdecalmap );
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = entdecalmap->binding, .handle = Create_DescriptorHandle( "u_EntityDecalTexture" ) };
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = entdecalmap->samplerBinding, .handle = Create_DescriptorHandle( "u_EntityDecalSampler" ) };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = entdecalmap->binding, .handle = s_dh.u_EntityDecalTexture };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = entdecalmap->samplerBinding, .handle = s_dh.u_EntityDecalSampler };
 				}
 
 				if( offsetmappingScale > 0 )
@@ -1030,10 +1080,10 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 						for( size_t i = 0; i < numLightmapImages; i++ ) {
 							if( i == 0 ) {
 								descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = rsh.worldBrushModel->lightmapImages[i]->samplerBinding,
-																									 .handle = Create_DescriptorHandle( "lightmapTextureSample" ) };
+																									 .handle = s_dh.lightmapTextureSample };
 							}
 							descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){
-								.descriptor = rsh.worldBrushModel->lightmapImages[i]->binding, .registerOffset = i, .handle = Create_DescriptorHandle( "lightmapTexture" ) };
+								.descriptor = rsh.worldBrushModel->lightmapImages[i]->binding, .registerOffset = i, .handle = s_dh.lightmapTexture };
 						}
 
 						const int numLightMaps = __NumberLightMaps( lightStyle );
@@ -1121,7 +1171,7 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 					__ConfigureLightCB( &lightData, e->origin, rb.currentEntity->axis, rb.currentDlightBits );
 					if( lightData.numberLights > 0 ) {
 						UpdateFrameUBO( cmd, &cmd->uboLight, &lightData, sizeof( struct DynamicLightCB ) );
-						descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboLight, .handle = Create_DescriptorHandle( "lights" ) };
+						descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboLight, .handle = s_dh.lights };
 						programFeatures |= GLSL_SHADER_COMMON_DLIGHTS_16;
 					}
 				}
@@ -1130,15 +1180,15 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 					RP_ResolveProgram( GLSL_PROGRAM_TYPE_MATERIAL, NULL, rb.currentShader->deformsKey, rb.currentShader->deforms, rb.currentShader->numdeforms, programFeatures | ( ( RIIsTargetSelected( RI_DEVICE_API_VK ) && ( rb.renderFlags & RF_SHADOWMAPVIEW ) ) ? GLSL_SHADER_COMMON_DEPTH_ONLY : 0 ) );
 				struct pipeline_hash_s *pipeline = RP_ResolvePipeline( program, &cmd->pipeline );
 
-				if( RP_ProgramHasUniform( program, Create_DescriptorHandle( "pass" ) ) ) {
+				if( RP_ProgramHasUniform( program, s_dh.pass ) ) {
 					UpdateFrameUBO( cmd, &cmd->uboPassObject, &passCB, sizeof( struct DefaultMaterialCB ) );
-					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboPassObject, .handle = Create_DescriptorHandle( "pass" ) };
+					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboPassObject, .handle = s_dh.pass };
 				}
 
 				UpdateFrameUBO( cmd, &cmd->uboSceneFrame, &frameData, sizeof( struct FrameCB ) );
 				UpdateFrameUBO( cmd, &cmd->uboSceneObject, &objectData, sizeof( struct ObjectCB ) );
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneFrame, .handle = Create_DescriptorHandle( "frame" ) };
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneObject, .handle = Create_DescriptorHandle( "obj" ) };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneFrame, .handle = s_dh.frame };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneObject, .handle = s_dh.obj };
 				// rsh.nri.coreI.CmdSetPipeline( cmd->cmd, pipeline->pipeline );
 				RP_BindPipeline( cmd, pipeline );
 				assert( descriptorCount <= Q_ARRAY_COUNT( descriptors ) );
@@ -1219,7 +1269,7 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 					__ConfigureLightCB( &lightData, e->origin, rb.currentEntity->axis, rb.currentDlightBits );
 					if( lightData.numberLights > 0 ) {
 						UpdateFrameUBO( cmd, &cmd->uboLight, &lightData, sizeof( struct DynamicLightCB ) );
-						descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboLight, .handle = Create_DescriptorHandle( "lights" ) };
+						descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboLight, .handle = s_dh.lights };
 						programFeatures |= GLSL_SHADER_COMMON_DLIGHTS_16;
 					}
 				}
@@ -1305,23 +1355,23 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 			// struct glsl_descriptor_binding_s descriptors[16] = { 0 };
 
 			if( programFeatures & GLSL_SHADER_COMMON_SOFT_PARTICLE ) {
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = rsh.screenDepthTextureCopy->binding, .handle = Create_DescriptorHandle( "u_DepthTexture" ) };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = rsh.screenDepthTextureCopy->binding, .handle = s_dh.u_DepthTexture };
 				// The shader samples through sampler2D(u_DepthTexture, u_DepthSampler); leaving the sampler
 				// unbound reads an undefined descriptor on Vulkan and, on Metal, whatever sampler the previous
 				// draw left in that slot.
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = rsh.screenDepthTextureCopy->samplerBinding, .handle = Create_DescriptorHandle( "u_DepthSampler" ) };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = rsh.screenDepthTextureCopy->samplerBinding, .handle = s_dh.u_DepthSampler };
 			}
 			if( pass->flags & SHADERPASS_PORTALMAP && rb.currentPortalSurface && rb.currentPortalSurface->portalfbs[0] ) {
 				descriptors[descriptorCount++] =
-					(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->colorDescriptor, .handle = Create_DescriptorHandle( "u_BaseTexture" ) };
+					(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->colorDescriptor, .handle = s_dh.u_BaseTexture };
 
 				descriptors[descriptorCount++] =
-					(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->samplerDescriptor, .handle = Create_DescriptorHandle( "u_BaseSampler" ) };
+					(struct glsl_descriptor_binding_s){ .descriptor = rb.currentPortalSurface->portalfbs[0]->samplerDescriptor, .handle = s_dh.u_BaseSampler };
 
 			} else if( shaderPassImage ) {
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = shaderPassImage->binding, .handle = Create_DescriptorHandle( "u_BaseTexture" ) };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = shaderPassImage->binding, .handle = s_dh.u_BaseTexture };
 
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = shaderPassImage->samplerBinding, .handle = Create_DescriptorHandle( "u_BaseSampler" ) };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = shaderPassImage->samplerBinding, .handle = s_dh.u_BaseSampler };
 			}
 
 			if( isLightmapped ) {
@@ -1337,10 +1387,10 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 				for( size_t i = 0; i < numLightmapImages; i++ ) {
 					if( i == 0 ) {
 						descriptors[descriptorCount++] =
-							(struct glsl_descriptor_binding_s){ .descriptor = rsh.worldBrushModel->lightmapImages[i]->samplerBinding, .handle = Create_DescriptorHandle( "lightmapTextureSample" ) };
+							(struct glsl_descriptor_binding_s){ .descriptor = rsh.worldBrushModel->lightmapImages[i]->samplerBinding, .handle = s_dh.lightmapTextureSample };
 					}
 					descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){
-						.descriptor = rsh.worldBrushModel->lightmapImages[i]->binding, .registerOffset = i, .handle = Create_DescriptorHandle( "lightmapTexture" ) };
+						.descriptor = rsh.worldBrushModel->lightmapImages[i]->binding, .registerOffset = i, .handle = s_dh.lightmapTexture };
 				}
 			}
 
@@ -1360,12 +1410,12 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 
 			UpdateFrameUBO( cmd, &cmd->uboSceneFrame, &frameData, sizeof( struct FrameCB ) );
 			UpdateFrameUBO( cmd, &cmd->uboSceneObject, &objectData, sizeof( struct ObjectCB ) );
-			descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneFrame, .handle = Create_DescriptorHandle( "frame" ) };
-			descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneObject, .handle = Create_DescriptorHandle( "obj" ) };
+			descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneFrame, .handle = s_dh.frame };
+			descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboSceneObject, .handle = s_dh.obj };
 
-			if( RP_ProgramHasUniform( program, Create_DescriptorHandle( "pass" ) ) ) {
+			if( RP_ProgramHasUniform( program, s_dh.pass ) ) {
 				UpdateFrameUBO( cmd, &cmd->uboPassObject, &passCB, sizeof( struct DefaultQ3ShaderCB ) );
-				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboPassObject, .handle = Create_DescriptorHandle( "pass" ) };
+				descriptors[descriptorCount++] = (struct glsl_descriptor_binding_s){ .descriptor = cmd->uboPassObject, .handle = s_dh.pass };
 			}
 
 			RP_BindPipeline( cmd, pipeline );

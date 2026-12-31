@@ -242,10 +242,11 @@ int RI_D3D12_InitGraphicsPipeline( struct RIDevice_s *dev, const struct RIGraphi
 	pso.SampleMask = desc->cullMode == RI_CULL_MODE_BOTH ? 0 : UINT_MAX;
 	pso.SampleDesc.Count = 1;
 
-	pso.DepthStencilState.DepthEnable = desc->depthCompare != RI_COMPARE_NONE;
-	pso.DepthStencilState.DepthWriteMask = desc->depthWrite ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
-	pso.DepthStencilState.DepthFunc = __ToCompare( desc->depthCompare );
-	pso.DSVFormat = desc->depthFormat == RI_FORMAT_UNKNOWN ? DXGI_FORMAT_UNKNOWN : RIFormatToD3D12( desc->depthFormat );
+	const bool hasDepth = ( desc->depthFormat != RI_FORMAT_UNKNOWN );
+	pso.DepthStencilState.DepthEnable = hasDepth && ( desc->depthCompare != RI_COMPARE_NONE );
+	pso.DepthStencilState.DepthWriteMask = ( hasDepth && desc->depthWrite ) ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+	pso.DepthStencilState.DepthFunc = hasDepth ? __ToCompare( desc->depthCompare ) : D3D12_COMPARISON_FUNC_ALWAYS;
+	pso.DSVFormat = hasDepth ? RIFormatToD3D12( desc->depthFormat ) : DXGI_FORMAT_UNKNOWN;
 
 	// only the first entry counts without IndependentBlendEnable
 	D3D12_RENDER_TARGET_BLEND_DESC *blend = &pso.BlendState.RenderTarget[0];

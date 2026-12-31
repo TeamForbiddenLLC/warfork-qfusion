@@ -282,21 +282,25 @@ void __ColorCorrection_PostProcessing(const refdef_t* ref,struct FrameState_s* c
 
 
 //TODO: remove frame only bound to primary backbuffer
-// Opens a pass over the whole frame-sized target, keeping the frame's depth buffer.
-static void __R_BeginFrameTargetPass( struct FrameState_s *frame, struct RITextureView_s color, enum RI_Format_e format, bool clearColor )
+// Opens a pass over the whole frame-sized target, optionally keeping the frame's depth buffer.
+static void __R_BeginFrameTargetPass( struct FrameState_s *frame, struct RITextureView_s color, enum RI_Format_e format, bool clearColor, bool withDepth )
 {
-	// the depth (and possibly the color) is loaded from a pass that just ended
-	RICmdAttachmentReuseBarrier( &rsh.device, &frame->handle );
-	FR_CmdBeginRendering( &rsh.device, frame, &( struct RIRenderingDesc_s ){
+	if( withDepth ) {
+		// the depth (and possibly the color) is loaded from a pass that just ended
+		RICmdAttachmentReuseBarrier( &rsh.device, &frame->handle );
+	}
+	struct RIRenderingDesc_s renderingDesc = {
 		.width = rsh.swapchain.width,
 		.height = rsh.swapchain.height,
 		.colorNum = 1,
 		.colors = { { .view = color, .clear = clearColor } },
-		.hasDepth = true,
-		.depth = { .view = rsh.depthView[rsh.swapchainIndex] },
-	} );
+		.hasDepth = withDepth,
+	};
+	if( withDepth )
+		renderingDesc.depth.view = rsh.depthView[rsh.swapchainIndex];
+	FR_CmdBeginRendering( &rsh.device, frame, &renderingDesc );
 	enum RI_Format_e attachments[] = { format };
-	FR_ConfigurePipelineAttachment( &frame->pipeline, attachments, Q_ARRAY_COUNT( attachments ), RI_FORMAT_D32_SFLOAT );
+	FR_ConfigurePipelineAttachment( &frame->pipeline, attachments, Q_ARRAY_COUNT( attachments ), withDepth ? RI_FORMAT_D32_SFLOAT : RI_FORMAT_UNKNOWN );
 }
 
 void R_RenderScene(const refdef_t *fd )
@@ -368,7 +372,7 @@ void R_RenderScene(const refdef_t *fd )
 	if( numPostProcessing > 0 ) {
 		// end the back buffer pass and render the scene into the pogo buffer instead
 		RICmdEndRendering( &rsh.device, &rsh.frame.handle );
-		__R_BeginFrameTargetPass( &rsh.frame, *RI_PogoBufferAttachment( rsh.pogoBuffer + rsh.swapchainIndex ), POGO_BUFFER_TEXTURE_FORMAT, true );
+		__R_BeginFrameTargetPass( &rsh.frame, *RI_PogoBufferAttachment( rsh.pogoBuffer + rsh.swapchainIndex ), POGO_BUFFER_TEXTURE_FORMAT, true, true );
 	}
 
 	const struct RIViewport_s previousViewport = rsh.frame.viewport;
@@ -410,9 +414,9 @@ void R_RenderScene(const refdef_t *fd )
 			RICmdEndRendering( &rsh.device, &rsh.frame.handle );
 			RI_PogoBufferToggle( &rsh.device, pogo, &rsh.frame.handle );
 			if( last )
-				__R_BeginFrameTargetPass( &rsh.frame, R_FrameBackbufferView(), rsh.swapchain.format, false );
+				__R_BeginFrameTargetPass( &rsh.frame, R_FrameBackbufferView(), rsh.swapchain.format, false, true );
 			else
-				__R_BeginFrameTargetPass( &rsh.frame, *RI_PogoBufferAttachment( pogo ), POGO_BUFFER_TEXTURE_FORMAT, true );
+				__R_BeginFrameTargetPass( &rsh.frame, *RI_PogoBufferAttachment( pogo ), POGO_BUFFER_TEXTURE_FORMAT, true, false );
 			FR_CmdResetCommandState( &rsh.frame, last ? ( CMD_RESET_DEFAULT_PIPELINE_LAYOUT | CMD_RESET_VERTEX_BUFFER ) : CMD_RESET_DEFAULT_PIPELINE_LAYOUT );
 			postProcessingHandlers[i]( fd, &rsh.frame, RI_PogoBufferShaderResource( pogo ) );
 		}

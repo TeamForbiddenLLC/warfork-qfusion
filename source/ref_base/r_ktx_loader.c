@@ -40,15 +40,17 @@ static inline struct ktx_image_s *R_KTXGetImage( const struct ktx_context_s *cnt
 
 struct texture_buf_s *R_KTXResolveBuffer( struct ktx_context_s *cntx, uint32_t mipLevel, uint32_t faceIndex, uint32_t arrayOffset ) {
 	struct ktx_image_s *img = R_KTXGetImage( cntx, mipLevel, faceIndex, arrayOffset);
-	if(!img->updated) {
-		switch( cntx->desc->base ) {
-			case R_BASE_FORMAT_FIXED_16:
-			case R_BASE_FORMAT_FIXED_32:
-			case R_BASE_FORMAT_PACKED_16:
-			  T_SwapEndianness( &img->texture );
-				break;
-			default:
-				break;
+	if( !img->updated ) {
+		if( cntx->swapEndianness ) {
+			switch( cntx->desc->base ) {
+				case R_BASE_FORMAT_FIXED_16:
+				case R_BASE_FORMAT_FIXED_32:
+				case R_BASE_FORMAT_PACKED_16:
+					T_SwapEndianness( &img->texture );
+					break;
+				default:
+					break;
+			}
 		}
 		img->updated = true;
 	}

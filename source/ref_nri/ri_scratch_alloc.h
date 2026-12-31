@@ -13,6 +13,7 @@ struct RIBlockMem_s {
 			//VkBufferView blockView;
 		  VkBuffer buffer;
 		  struct VmaAllocation_T * allocator;
+		  bool isCoherent;
 		} vk;
 #endif
 #if ( DEVICE_IMPL_MTL )

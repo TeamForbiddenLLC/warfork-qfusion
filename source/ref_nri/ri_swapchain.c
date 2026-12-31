@@ -19,8 +19,8 @@ static uint32_t __priority_BT709_G22_16BIT( const VkSurfaceFormatKHR *surface )
 static uint32_t __priority_BT709_G22_8BIT( const VkSurfaceFormatKHR *surface )
 {
 	// https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/vkGetPhysicalDeviceSurfaceFormatsKHR.html
-	// There is always a corresponding UNORM, SRGB just need to consider UNORM
-	return ( ( surface->format == VK_FORMAT_R8G8B8A8_UNORM || surface->format == VK_FORMAT_B8G8R8A8_UNORM ) << 0 ) | ( ( surface->colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR ) << 1 );
+	// Strictly prefer 8-bit UNORM (bit 1) over sRGB/16-bit formats, with SRGB_NONLINEAR colorspace as tiebreaker (bit 0).
+	return ( ( surface->format == VK_FORMAT_R8G8B8A8_UNORM || surface->format == VK_FORMAT_B8G8R8A8_UNORM ) << 1 ) | ( ( surface->colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR ) << 0 );
 }
 
 static uint32_t __priority_BT709_G22_10BIT( const VkSurfaceFormatKHR *surface )
@@ -107,7 +107,7 @@ static VkPresentModeKHR __VK_SelectPresentMode( struct RIDevice_s *dev, VkSurfac
 	// This mode waits for the vertical blank ("v-sync")
 	VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
 	if( !vsync ) {
-		const VkPresentModeKHR preferredModeList[] = { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR, VK_PRESENT_MODE_FIFO_KHR };
+		const VkPresentModeKHR preferredModeList[] = { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR, VK_PRESENT_MODE_FIFO_KHR };
 		for( size_t j = 0; j < Q_ARRAY_COUNT( preferredModeList ); j++ ) {
 			uint32_t i = 0;
 			for( ; i < presentModeCount; ++i ) {
@@ -212,6 +212,8 @@ int InitRISwapchain( struct RIDevice_s *dev, struct RISwapchainDesc_s *init, str
 
 		const VkPresentModeKHR presentMode = __VK_SelectPresentMode( dev, swapchain->vk.surface, init->vsync );
 		const VkExtent2D extent = __VK_ResolveSwapchainExtent( &surfaceCaps, init->width, init->height );
+		Com_DPrintf( "Swapchain: format=%d colorSpace=%d presentMode=%d extent=%ux%u vsync=%d\n",
+					 (int)selectedSurf->format, (int)selectedSurf->colorSpace, (int)presentMode, extent.width, extent.height, (int)init->vsync );
 		if( extent.width == 0 || extent.height == 0 ) {
 			Com_Printf( S_COLOR_RED "Swapchain: surface has a zero extent\n" );
 			vkDestroySurfaceKHR( RIGetVkInstance(), swapchain->vk.surface, NULL );

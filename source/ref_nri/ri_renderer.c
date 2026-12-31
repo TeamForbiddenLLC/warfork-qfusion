@@ -103,14 +103,14 @@ void VK_ConfigureBufferQueueFamilies( VkBufferCreateInfo *info, struct RIQueue_s
 	size_t queueFamilyIndexCount = 0;
 	for( size_t i = 0; i < numQueues; i++ ) {
 		if( queues[i].vk.queue ) {
-			const uint32_t queueBit = ( 1 << queues[i].vk.queueFamilyIdx );
-			if( ( uniqueQueue & queueBit ) == 0 ) {
-				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx; // dev->queues[i].vk.queueFamilyIdx;
+			const uint32_t queueBit = ( 1u << queues[i].vk.queueFamilyIdx );
+			if( ( uniqueQueue & queueBit ) == 0 && queueFamilyIndexCount < reservedLen ) {
+				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx;
 			}
 			uniqueQueue |= queueBit;
 		}
 	}
-	info->queueFamilyIndexCount = queueFamilyIndexCount;
+	info->queueFamilyIndexCount = (uint32_t)queueFamilyIndexCount;
 	info->pQueueFamilyIndices = queueFamilies;
 	info->sharingMode = ( queueFamilyIndexCount > 1 ) ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
 }
@@ -121,14 +121,14 @@ void VK_ConfigureImageQueueFamilies( VkImageCreateInfo *info, struct RIQueue_s *
 	size_t queueFamilyIndexCount = 0;
 	for( size_t i = 0; i < numQueues; i++ ) {
 		if( queues[i].vk.queue ) {
-			const uint32_t queueBit = ( 1 << queues[i].vk.queueFamilyIdx );
-			if( ( uniqueQueue & queueBit ) == 0 ) {
-				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx; // dev->queues[i].vk.queueFamilyIdx;
+			const uint32_t queueBit = ( 1u << queues[i].vk.queueFamilyIdx );
+			if( ( uniqueQueue & queueBit ) == 0 && queueFamilyIndexCount < reservedLen ) {
+				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx;
 			}
 			uniqueQueue |= queueBit;
 		}
 	}
-	info->queueFamilyIndexCount = queueFamilyIndexCount;
+	info->queueFamilyIndexCount = (uint32_t)queueFamilyIndexCount;
 	info->pQueueFamilyIndices = queueFamilies;
 	info->sharingMode = ( queueFamilyIndexCount > 1 ) ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
 }
@@ -438,7 +438,7 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 					physicalAdapter->drawIndirectMaxNum = limits->maxDrawIndirectCount;
 					physicalAdapter->samplerLodBiasMin = -limits->maxSamplerLodBias;
 					physicalAdapter->samplerLodBiasMax = limits->maxSamplerLodBias;
-					physicalAdapter->samplerAnisotropyMax = limits->maxSamplerAnisotropy;
+					physicalAdapter->samplerAnisotropyMax = features.features.samplerAnisotropy ? limits->maxSamplerAnisotropy : 1.0f;
 					physicalAdapter->texelOffsetMin = limits->minTexelOffset;
 					physicalAdapter->texelOffsetMax = limits->maxTexelOffset;
 					physicalAdapter->texelGatherOffsetMin = limits->minTexelGatherOffset;
@@ -1841,6 +1841,9 @@ void BeginRICmd( struct RIDevice_s *dev, struct RICmd_s *cmd )
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		{
+			VkCommandBuffer saved = cmd->vk.cmd;
+			memset( &cmd->vk, 0, sizeof( cmd->vk ) );
+			cmd->vk.cmd = saved;
 			VkCommandBufferBeginInfo info = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
 			VK_WrapResult( vkBeginCommandBuffer( cmd->vk.cmd, &info ) );
 			return;
@@ -2127,7 +2130,12 @@ void RICmdBindVertexBuffer( struct RIDevice_s *dev, struct RICmd_s *cmd, uint32_
 	(void)dev;
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		assert( slot < Q_ARRAY_COUNT( cmd->vk.boundVertexBuffers ) );
+		if( cmd->vk.boundVertexBuffers[slot] == buffer->vk.buffer && cmd->vk.boundVertexOffsets[slot] == offset )
+			return;
 		vkCmdBindVertexBuffers( cmd->vk.cmd, slot, 1, &buffer->vk.buffer, &offset );
+		cmd->vk.boundVertexBuffers[slot] = buffer->vk.buffer;
+		cmd->vk.boundVertexOffsets[slot] = offset;
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )
@@ -2147,7 +2155,12 @@ void RICmdBindIndexBuffer( struct RIDevice_s *dev, struct RICmd_s *cmd, const st
 	(void)dev;
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		if( cmd->vk.boundIndexBuffer == buffer->vk.buffer && cmd->vk.boundIndexOffset == offset && cmd->vk.boundIndexType == (uint16_t)indexType )
+			return;
 		vkCmdBindIndexBuffer( cmd->vk.cmd, buffer->vk.buffer, offset, ri_vk_RIIndexTypeToVK( indexType ) );
+		cmd->vk.boundIndexBuffer = buffer->vk.buffer;
+		cmd->vk.boundIndexOffset = offset;
+		cmd->vk.boundIndexType = (uint16_t)indexType;
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )
@@ -2169,7 +2182,10 @@ void RICmdBindPipeline( struct RIDevice_s *dev, struct RICmd_s *cmd, const struc
 	(void)dev;
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		if( cmd->vk.boundPipeline == pipeline->vk.handle )
+			return;
 		vkCmdBindPipeline( cmd->vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->vk.handle );
+		cmd->vk.boundPipeline = pipeline->vk.handle;
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )

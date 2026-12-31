@@ -1,4 +1,5 @@
 #include "ri_pipeline_desc.h"
+#include "ri_format.h"
 
 void RINormalizeGraphicsPipelineDesc( struct RIGraphicsPipelineDesc_s *desc )
 {
@@ -10,6 +11,10 @@ void RINormalizeGraphicsPipelineDesc( struct RIGraphicsPipelineDesc_s *desc )
 		desc->depthBiasConstant = 0.0f;
 		desc->depthBiasClamp = 0.0f;
 		desc->depthBiasSlope = 0.0f;
+	}
+	if( desc->depthFormat == (uint32_t)RI_FORMAT_UNKNOWN ) {
+		desc->depthCompare = RI_COMPARE_NONE;
+		desc->depthWrite = false;
 	}
 }
 

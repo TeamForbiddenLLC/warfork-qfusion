@@ -34,6 +34,9 @@ struct RIBlockMem_s RIUniformScratchAllocHandler( struct RIDevice_s *device, str
 				return mem;
 			}
 			mem.pMappedAddress = allocationInfo.pMappedData;
+			VkMemoryPropertyFlags memFlags = 0;
+			vmaGetAllocationMemoryProperties( device->vk.vmaAllocator, mem.vk.allocator, &memFlags );
+			mem.vk.isCoherent = ( memFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT ) != 0;
 		}
 	}
 #endif
@@ -232,7 +235,7 @@ void RIFinishScrachReq( struct RIDevice_s *device, struct RIBufferScratchAllocRe
 {
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		if( req->block.vk.allocator )
+		if( req->block.vk.allocator && !req->block.vk.isCoherent )
 			VK_WrapResult( vmaFlushAllocation( device->vk.vmaAllocator, req->block.vk.allocator, req->bufferOffset, req->bufferSize ) );
 	}
 #endif
