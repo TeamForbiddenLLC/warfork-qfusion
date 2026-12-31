@@ -282,6 +282,23 @@ void __ColorCorrection_PostProcessing(const refdef_t* ref,struct FrameState_s* c
 
 
 //TODO: remove frame only bound to primary backbuffer
+// Opens a pass over the whole frame-sized target, keeping the frame's depth buffer.
+static void __R_BeginFrameTargetPass( struct FrameState_s *frame, struct RITextureView_s color, enum RI_Format_e format, bool clearColor )
+{
+	// the depth (and possibly the color) is loaded from a pass that just ended
+	RICmdAttachmentReuseBarrier( &rsh.device, &frame->handle );
+	FR_CmdBeginRendering( &rsh.device, frame, &( struct RIRenderingDesc_s ){
+		.width = rsh.swapchain.width,
+		.height = rsh.swapchain.height,
+		.colorNum = 1,
+		.colors = { { .view = color, .clear = clearColor } },
+		.hasDepth = true,
+		.depth = { .view = rsh.depthView[rsh.swapchainIndex] },
+	} );
+	enum RI_Format_e attachments[] = { format };
+	FR_ConfigurePipelineAttachment( &frame->pipeline, attachments, Q_ARRAY_COUNT( attachments ), RI_FORMAT_D32_SFLOAT );
+}
+
 void R_RenderScene(const refdef_t *fd )
 {
 	//R_FlushTransitionBarrier(rsh.primaryCmd.cmd);
@@ -348,37 +365,11 @@ void R_RenderScene(const refdef_t *fd )
 	VectorCopy( fd->vieworg, rn.pvsOrigin );
 	VectorCopy( fd->vieworg, rn.lodOrigin );
 
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		{
-
-			if( numPostProcessing > 0 ) {
-				vkCmdEndRendering( rsh.frame.handle.vk.cmd ); // end back buffer and swap to pogo attachment
-				VkRenderingAttachmentInfo colorAttachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-				RI_VK_FillColorAttachment( &colorAttachment, *RI_PogoBufferAttachment( rsh.pogoBuffer + rsh.swapchainIndex ), true, NULL );
-
-				VkRenderingAttachmentInfo depthStencil = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-				RI_VK_FillDepthAttachment( &depthStencil, rsh.depthView[rsh.swapchainIndex], false);
-
-				VkRenderingInfo renderingInfo = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-				renderingInfo.flags = 0;
-				renderingInfo.renderArea = RIViewportToRect2D( &rsh.frame.viewport );
-				renderingInfo.layerCount = 1;
-				renderingInfo.viewMask = 0;
-				renderingInfo.colorAttachmentCount = 1;
-				renderingInfo.pColorAttachments = &colorAttachment;
-				renderingInfo.pDepthAttachment = &depthStencil;
-				renderingInfo.pStencilAttachment = NULL;
-				// the depth attachment is loaded from the back buffer pass that just ended
-				RI_VK_CmdAttachmentReuseBarrier( rsh.frame.handle.vk.cmd );
-				vkCmdBeginRendering( rsh.frame.handle.vk.cmd, &renderingInfo );
-			
-				enum RI_Format_e attachments[] = {POGO_BUFFER_TEXTURE_FORMAT};
-				FR_ConfigurePipelineAttachment(&rsh.frame.pipeline, attachments, Q_ARRAY_COUNT(attachments), RI_FORMAT_D32_SFLOAT);
-			}
-		}
+	if( numPostProcessing > 0 ) {
+		// end the back buffer pass and render the scene into the pogo buffer instead
+		RICmdEndRendering( &rsh.device, &rsh.frame.handle );
+		__R_BeginFrameTargetPass( &rsh.frame, *RI_PogoBufferAttachment( rsh.pogoBuffer + rsh.swapchainIndex ), POGO_BUFFER_TEXTURE_FORMAT, true );
 	}
-#endif
 
 	const struct RIViewport_s previousViewport = rsh.frame.viewport;
 	const struct RIRect_s prevScissor = rsh.frame.scissor;
@@ -412,71 +403,19 @@ void R_RenderScene(const refdef_t *fd )
 	}
 
 	if( numPostProcessing > 0 ) {
-#if ( DEVICE_IMPL_VULKAN )
-		if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-			{
-				vkCmdEndRendering( rsh.frame.handle.vk.cmd ); // end back buffer and swap to pogo attachment
-
-				for( size_t i = 0; i < numPostProcessing - 1; i++ ) {
-					RI_PogoBufferToggle( &rsh.device, rsh.pogoBuffer + rsh.swapchainIndex, &rsh.frame.handle );
-					{
-						VkRenderingAttachmentInfo colorAttachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-						RI_VK_FillColorAttachment( &colorAttachment, *RI_PogoBufferAttachment( rsh.pogoBuffer + rsh.swapchainIndex ), true, NULL );
-
-						VkRenderingAttachmentInfo depthStencil = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-						RI_VK_FillDepthAttachment( &depthStencil, rsh.depthView[rsh.swapchainIndex], false );
-
-						VkRenderingInfo renderingInfo = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-						renderingInfo.flags = 0;
-						renderingInfo.renderArea = (VkRect2D){ { 0, 0 }, { rsh.swapchain.width, rsh.swapchain.height } };
-						renderingInfo.layerCount = 1;
-						renderingInfo.viewMask = 0;
-						renderingInfo.colorAttachmentCount = 1;
-						renderingInfo.pColorAttachments = &colorAttachment;
-						renderingInfo.pDepthAttachment = &depthStencil;
-						renderingInfo.pStencilAttachment = NULL;
-						// every post pass loads and stores the same depth attachment
-						RI_VK_CmdAttachmentReuseBarrier( rsh.frame.handle.vk.cmd );
-						vkCmdBeginRendering( rsh.frame.handle.vk.cmd, &renderingInfo );
-
-						enum RI_Format_e attachments[] = { POGO_BUFFER_TEXTURE_FORMAT };
-						FR_ConfigurePipelineAttachment( &rsh.frame.pipeline, attachments, Q_ARRAY_COUNT( attachments ), RI_FORMAT_D32_SFLOAT );
-					}
-					FR_CmdResetCommandState( &rsh.frame, CMD_RESET_DEFAULT_PIPELINE_LAYOUT );
-					postProcessingHandlers[i]( fd, &rsh.frame, RI_PogoBufferShaderResource( rsh.pogoBuffer + rsh.swapchainIndex ) );
-					vkCmdEndRendering( rsh.frame.handle.vk.cmd ); // end back buffer and swap to pogo attachment
-				}
-
-				RI_PogoBufferToggle( &rsh.device, rsh.pogoBuffer + rsh.swapchainIndex, &rsh.frame.handle );
-				FR_CmdResetCommandState( &rsh.frame, CMD_RESET_DEFAULT_PIPELINE_LAYOUT | CMD_RESET_VERTEX_BUFFER );
-				// reset back to back buffer
-				{
-					VkRenderingAttachmentInfo colorAttachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-					RI_VK_FillColorAttachment( &colorAttachment, R_FrameBackbufferView(), false, NULL );
-
-					VkRenderingAttachmentInfo depthStencil = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-					RI_VK_FillDepthAttachment( &depthStencil, rsh.depthView[rsh.swapchainIndex], false );
-
-					VkRenderingInfo renderingInfo = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-					renderingInfo.flags = 0;
-					renderingInfo.renderArea = RIViewportToRect2D( &rsh.frame.viewport );
-					renderingInfo.layerCount = 1;
-					renderingInfo.viewMask = 0;
-					renderingInfo.colorAttachmentCount = 1;
-					renderingInfo.pColorAttachments = &colorAttachment;
-					renderingInfo.pDepthAttachment = &depthStencil;
-					renderingInfo.pStencilAttachment = NULL;
-					// re-opens the back buffer with LOAD after the pass that wrote it
-					RI_VK_CmdAttachmentReuseBarrier( rsh.frame.handle.vk.cmd );
-					vkCmdBeginRendering( rsh.frame.handle.vk.cmd, &renderingInfo );
-
-					enum RI_Format_e attachments[] = { rsh.swapchain.format };
-					FR_ConfigurePipelineAttachment( &rsh.frame.pipeline, attachments, Q_ARRAY_COUNT( attachments ), RI_FORMAT_D32_SFLOAT );
-				}
-				postProcessingHandlers[numPostProcessing - 1]( fd, &rsh.frame, RI_PogoBufferShaderResource( rsh.pogoBuffer + rsh.swapchainIndex ) );
-			}
+		struct RI_PogoBuffer *pogo = rsh.pogoBuffer + rsh.swapchainIndex;
+		for( size_t i = 0; i < numPostProcessing; i++ ) {
+			// each pass samples what the previous one rendered; the last one goes to the back buffer
+			const bool last = ( i == numPostProcessing - 1 );
+			RICmdEndRendering( &rsh.device, &rsh.frame.handle );
+			RI_PogoBufferToggle( &rsh.device, pogo, &rsh.frame.handle );
+			if( last )
+				__R_BeginFrameTargetPass( &rsh.frame, R_FrameBackbufferView(), rsh.swapchain.format, false );
+			else
+				__R_BeginFrameTargetPass( &rsh.frame, *RI_PogoBufferAttachment( pogo ), POGO_BUFFER_TEXTURE_FORMAT, true );
+			FR_CmdResetCommandState( &rsh.frame, last ? ( CMD_RESET_DEFAULT_PIPELINE_LAYOUT | CMD_RESET_VERTEX_BUFFER ) : CMD_RESET_DEFAULT_PIPELINE_LAYOUT );
+			postProcessingHandlers[i]( fd, &rsh.frame, RI_PogoBufferShaderResource( pogo ) );
 		}
-#endif
 	}
 	FR_CmdSetViewport(&rsh.frame, previousViewport);
 	FR_CmdSetScissor(&rsh.frame, prevScissor);

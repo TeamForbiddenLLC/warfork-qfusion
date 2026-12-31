@@ -339,7 +339,7 @@ static void R_DrawPortalSurface( struct FrameState_s *cmd, portalSurface_t *port
 	}
 
 	if( useCaptureTexture ) {
-		R_InitSubpass( cmd, &sub );
+		R_InitSubpass( cmd, &sub, "Portal" );
 	}
 
 	VectorCopy( rn.viewOrigin, viewerOrigin );
@@ -492,12 +492,14 @@ setup_and_render:
 		RICmdImageBarrier( &rsh.device, &sub.handle, &( struct RIImageBarrier_s ){
 			.texture = &fb->depthTexture,
 			.before = RI_RESOURCE_STATE_UNDEFINED,
+			.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
 			.after = RI_RESOURCE_STATE_DEPTH_WRITE,
 			.aspect = RI_BARRIER_ASPECT_DEPTH,
 		} );
 		RICmdImageBarrier( &rsh.device, &sub.handle, &( struct RIImageBarrier_s ){
 			.texture = &fb->colorTexture,
 			.before = RI_RESOURCE_STATE_UNDEFINED,
+			.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
 			.after = RI_RESOURCE_STATE_RENDER_TARGET,
 			.aspect = RI_BARRIER_ASPECT_COLOR,
 		} );
@@ -546,7 +548,7 @@ setup_and_render:
 
 done:
 	if(useCaptureTexture) {
-		EndRICmd( &rsh.device, &sub.handle );
+		R_EndSubpass( &sub );
 	}
 	portalSurface->portalfbs[0] = portalTexures[0];
 	portalSurface->portalfbs[1] = portalTexures[1];

@@ -20,6 +20,11 @@ struct RIBlockMem_s {
 			struct mtlc_buffer buffer; // Shared-storage scratch buffer; its contents pointer is pMappedAddress
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RIBuffer_s buffer;
+		} d3d12;
+#endif
 	};
 	uint8_t* pMappedAddress;
 };

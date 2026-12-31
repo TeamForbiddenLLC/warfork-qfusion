@@ -50,6 +50,13 @@ struct RIBlockMem_s RIUniformScratchAllocHandler( struct RIDevice_s *device, str
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		const struct RIBufferDesc_s desc = { .size = size, .usage = RI_BUFFER_USAGE_CONSTANT_BUFFER, .memoryLocation = RI_MEMORY_HOST_UPLOAD };
+		InitRIBuffer( device, &desc, &mem.d3d12.buffer );
+		mem.pMappedAddress = RIBufferMappedData( device, &mem.d3d12.buffer );
+	}
+#endif
 	return mem;
 }
 
@@ -77,6 +84,11 @@ static inline bool __isPoolSlotEmpty( struct RIDevice_s *device, struct RIBlockM
 		return mtlc_buffer_is_nil( block->mtl.buffer );
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return !IsRIBufferValid( &block->d3d12.buffer );
+	}
+#endif
 	return false;
 }
 
@@ -99,6 +111,11 @@ static inline void __FreeRIBlockMem(struct RIDevice_s *device,struct RIBlockMem_
 			mtlc_buffer_release( block->mtl.buffer );
 			block->mtl.buffer = mtlc_buffer_from_id( NULL );
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		FreeRIBuffer( device, &block->d3d12.buffer );
 	}
 #endif
 }

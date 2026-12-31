@@ -20,6 +20,8 @@
 
 #include "metal-c/foundation.h"
 #include "metal-c/metal.h"
+#include "metal-c/metal_ext.h"
+#include "metal-c/metal_counters.h"
 #include "metal-c/quartzcore.h"
 #include "metal-c/types.h"
 

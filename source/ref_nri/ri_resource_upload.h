@@ -19,15 +19,11 @@ struct RIMappedMemoryRange {
 	VkBuffer buffer;			   /* which VkBuffer backs this range                   */
 	struct VmaAllocation_T *alloc; /* VMA allocation (NULL for stage buf)  */
 #endif
-};
-
-/* -----------------------------------------------------------------------
- * Internal: temporary overflow buffer (freed on next acquire of same set)
- * ----------------------------------------------------------------------- */
-struct RI_VK_TempBuffer {
-#if ( DEVICE_IMPL_VULKAN )
-	VkBuffer buffer;
-	struct VmaAllocation_T *alloc;
+#if ( DEVICE_IMPL_MTL )
+	struct mtlc_buffer mtlBuffer;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	struct RID3D12Buffer_s *d3d12Buffer;
 #endif
 };
 
@@ -52,13 +48,26 @@ struct RITransferCommandGroup_s {
 	struct RIBuffer_s *temporary_buffers[RI_RESOURCE_MAX_SETS]; /* stb_ds arrays */
 
 	union {
+#if ( DEVICE_IMPL_VULKAN )
 		struct {
 			/* per-set binary fence (starts signalled) + binary semaphore */
-#if ( DEVICE_IMPL_VULKAN )
 			VkFence fences[RI_RESOURCE_MAX_SETS];
 			VkSemaphore semaphores[RI_RESOURCE_MAX_SETS];
-#endif
 		} vk;
+#endif
+#if ( DEVICE_IMPL_MTL )
+		struct {
+			struct RITimeline_s timeline; // private to the group: sets are recycled on it
+			uint64_t signalValues[RI_RESOURCE_MAX_SETS];
+			struct mtlc_blit_command_encoder blit; // open while recording
+		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RITimeline_s timeline; // private to the group: sets are recycled on it
+			uint64_t signalValues[RI_RESOURCE_MAX_SETS];
+		} d3d12;
+#endif
 	};
 };
 
@@ -80,17 +89,11 @@ struct RIResourceBufferTransaction_s {
 	size_t size;
 	size_t offset; /* destination offset inside 'target'          */
 
-	union {
-#if ( DEVICE_IMPL_VULKAN )
-		struct {
-			VkPipelineStageFlags2 current_stage;
-			VkAccessFlags2 current_access;
-
-			VkPipelineStageFlags2 post_stage;
-			VkAccessFlags2 post_access;
-		} vk;
-#endif
-	};
+	// What the buffer is used for around the copy: RIResourceState_e bits, narrowed by RIBarrierStages_e bits
+	// (0 => derive from the state). currentState COPY_DST means it is already there, so no barrier is
+	// recorded before the copy; postState UNDEFINED or COPY_DST leaves it in COPY_DST afterwards.
+	uint32_t currentState, currentStages;
+	uint32_t postState, postStages;
 
 	/* filled by RI_ResourceBeginCopyBuffer */
 	struct RIMappedMemoryRange mapped;
@@ -102,19 +105,12 @@ struct RIResourceBufferTransaction_s {
 struct RIResourceTextureTransaction_s {
 	struct RITexture_s target;
 
-		union {
-#if ( DEVICE_IMPL_VULKAN )
-			struct {
-					VkPipelineStageFlags2 current_stage;
-					VkAccessFlags2 current_access;
-					VkImageLayout current_layout;
-
-					VkPipelineStageFlags2 post_stage;
-					VkAccessFlags2 post_access;
-					VkImageLayout post_layout;
-			} vk;
-#endif
-		};
+	// What the subresource is used for around the copy: RIResourceState_e bits, narrowed by RIBarrierStages_e bits
+	// (0 => derive from the state). currentState COPY_DST means it is already there, so no barrier is
+	// recorded before the copy; postState UNDEFINED or COPY_DST leaves it in COPY_DST afterwards. A currentState
+	// of UNDEFINED discards the whole subresource, which is wrong for a partial update of a live texture.
+	uint32_t currentState, currentStages;
+	uint32_t postState, postStages;
 
 	/* https://github.com/microsoft/DirectXTex/wiki/Image */
 	uint32_t format; /* RI_Format_e */
@@ -149,24 +145,49 @@ void RI_ResourceEndCopyBuffer( struct RIDevice_s *device, struct RIResourceUploa
 void RI_ResourceBeginCopyTexture( struct RIDevice_s *device, struct RIResourceUploader_s *res, struct RIResourceTextureTransaction_s *trans );
 void RI_ResourceEndCopyTexture( struct RIDevice_s *device, struct RIResourceUploader_s *res, struct RIResourceTextureTransaction_s *trans );
 
-/* Submit the upload group and advance to the next set. */
-//void RI_ResourceSubmit( struct RIDevice_s *device, struct RIResourceUploader_s *res );
+/* -----------------------------------------------------------------------
+ * Mip generation
+ * ----------------------------------------------------------------------- */
+struct RIGenerateMipsDesc_s {
+	struct RITexture_s target;
+	uint32_t width, height; // of mip 0
+	uint32_t mipNum;
+	uint32_t arrayOffset;
+	uint32_t layerNum; // 0 => 1
+	// State of mip 0, and the state the whole chain is left in; see RIResourceTextureTransaction_s.
+	uint32_t currentState, currentStages;
+	uint32_t postState, postStages;
+};
 
+// Whether the device can build this format's mips by filtered blits. Compressed formats never can.
+bool RI_FormatSupportsMipGeneration( struct RIDevice_s *device, uint32_t format );
+// Fills mips 1..mipNum-1 from mip 0, which must already have been uploaded. The previous contents of those
+// mips are discarded. This is a plain box filter over the stored values: data that isn't linear in them
+// (sRGB colour kept in a UNORM format, unnormalized normals) darkens or shortens the same way it does with
+// the CPU filter.
+void RI_ResourceGenerateMips( struct RIDevice_s *device, struct RIResourceUploader_s *res, const struct RIGenerateMipsDesc_s *desc );
+
+#if ( DEVICE_IMPL_VULKAN )
 struct RIResourceUploaderVKResult_s {
 	bool signaled;
-	
+
 	union {
-#if ( DEVICE_IMPL_VULKAN )
 		struct {
 			VkFence fence;
 			VkSemaphore semaphore;
 		} vk;
-#endif
 	};
 };
 
-#if ( DEVICE_IMPL_VULKAN )
 struct RIResourceUploaderVKResult_s RI_VKFlushResourceUpdate( struct RIDevice_s *device, struct RIResourceUploader_s *res, size_t num_semaphores, VkSemaphoreSubmitInfo *wait_semaphore_info );
+#endif
+#if ( DEVICE_IMPL_MTL )
+// Commits the recorded uploads. Anything on the graphics queue that reads them has to be committed after.
+void RI_MTLFlushResourceUpdate( struct RIDevice_s *device, struct RIResourceUploader_s *res );
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+// Submits the recorded uploads. Anything on the graphics queue that reads them has to be submitted after.
+void RI_D3D12FlushResourceUpdate( struct RIDevice_s *device, struct RIResourceUploader_s *res );
 #endif
 
 #endif

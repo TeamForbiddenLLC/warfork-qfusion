@@ -87,4 +87,29 @@ enum RIBlendFactor_e {				   // RGB                               ALPHA
 	RI_BLEND_ONE_MINUS_SRC1_ALPHA	   // 1 - S1.a                          1 - S1.a
 };
 
+// Vertex stream N binds at Metal buffer slot BASE + N, clear of the low slots SPIRV-Cross hands to
+// descriptors (Metal has one buffer index space for both).
+#define RI_MTL_VERTEX_BUFFER_BASE 16
+
+struct RIPipeline_s {
+	uint8_t topology; // RITopology_e; draw state on Metal, baked into the object on Vulkan
+	union {
+#if ( DEVICE_IMPL_VULKAN )
+		struct {
+			VkPipeline handle;
+		} vk;
+#endif
+#if ( DEVICE_IMPL_MTL )
+		struct {
+			void *state; // MTLRenderPipelineState
+		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RID3D12Pipeline_s *pipeline; // the state object plus what is command list state there
+		} d3d12;
+#endif
+	};
+};
+
 #endif

@@ -96,32 +96,6 @@ void RB_Shutdown( void )
 /*
  * RB_BeginRegistration
  */
-// Defer destruction of a dynamic-stream buffer to the active frame set: it may still be in flight this
-// frame. No-op for an uncreated buffer. Backend-neutral (mirrors R_ReleaseMeshVBO's deferred free).
-static void __RB_DeferFreeStreamBuffer( struct r_frame_set_s *active, struct RIBuffer_s *buffer )
-{
-	if( !IsRIBufferValid( buffer ) )
-		return;
-	struct RIFree_s freeEntry = { 0 };
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		freeEntry.type = RI_FREE_VK_BUFFER;
-		freeEntry.vkBuffer = buffer->vk.buffer;
-		arrpush( active->freeList, freeEntry );
-		freeEntry.type = RI_FREE_VK_VMA_AllOC;
-		freeEntry.vmaAlloc = buffer->vk.allocation;
-		arrpush( active->freeList, freeEntry );
-	}
-#endif
-#if ( DEVICE_IMPL_MTL )
-	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		freeEntry.type = RI_FREE_MTL_BUFFER;
-		freeEntry.mtlBuffer = buffer->mtl.buffer;
-		arrpush( active->freeList, freeEntry );
-	}
-#endif
-}
-
 void RB_BeginRegistration( void )
 {
 	TracyCZoneN( ctx, "RB_BeginRegistration", 1 );
@@ -491,7 +465,7 @@ void RB_AddDynamicMesh( struct FrameState_s *cmd,
 			InitRISegmentAlloc( &selectedStream->vertexAllocator, &segmentAllocDesc );
 			RISegmentAlloc( rsh.frameSetCount, &selectedStream->vertexAllocator, numVerts, &vertexReq );
 
-			__RB_DeferFreeStreamBuffer( active, &selectedStream->vertexBuffer );
+			RIDeferFreeBuffer( &active->freeList, &selectedStream->vertexBuffer );
 			struct RIBufferDesc_s vertexBufferDesc = {
 				.size = segmentAllocDesc.maxElements * segmentAllocDesc.elementStride,
 				.usage = RI_BUFFER_USAGE_VERTEX_BUFFER,
@@ -511,7 +485,7 @@ void RB_AddDynamicMesh( struct FrameState_s *cmd,
 			InitRISegmentAlloc( &selectedStream->indexAllocator, &segmentAllocDesc );
 			RISegmentAlloc( rsh.frameSetCount, &selectedStream->indexAllocator, numElems, &eleReq );
 
-			__RB_DeferFreeStreamBuffer( active, &selectedStream->indexBuffer );
+			RIDeferFreeBuffer( &active->freeList, &selectedStream->indexBuffer );
 			struct RIBufferDesc_s indexBufferDesc = {
 				.size = segmentAllocDesc.maxElements * segmentAllocDesc.elementStride,
 				.usage = RI_BUFFER_USAGE_INDEX_BUFFER,

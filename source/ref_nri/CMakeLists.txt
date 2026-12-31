@@ -46,6 +46,8 @@ if (RI_BACKEND STREQUAL "MTL")
     metal-c/src/internal.c
     metal-c/src/foundation.c
     metal-c/src/metal.c
+    metal-c/src/metal_counters.c
+    metal-c/src/metal_ext.c
     metal-c/src/quartzcore.c)
   target_sources(ref_nri PRIVATE ${METAL_C_SOURCES})
   target_include_directories(ref_nri PRIVATE "metal-c/include" "metal-c/src")
@@ -55,13 +57,22 @@ if (RI_BACKEND STREQUAL "MTL")
   # SPIR-V -> MSL. r_program.c uses the C API (spirv_cross_c.h); spirv-cross-c pulls in core/glsl/msl.
   target_link_libraries(ref_nri PRIVATE spirv-cross-c)
   target_include_directories(ref_nri PRIVATE "../extern/SPIRV-Cross")
+elseif (RI_BACKEND STREQUAL "D3D12")
+  # Native D3D12 backend, in ri_d3d12*.cpp. Shaders go SPIR-V -> HLSL (SPIRV-Cross) -> D3DCompile, whose
+  # d3dcompiler_47.dll is part of Windows.
+  target_link_libraries(ref_nri PRIVATE D3D12MemoryAllocator spirv-cross-c d3d12 dxgi dxguid ole32)
+  if (MSVC)
+    target_link_libraries(ref_nri PRIVATE d3dcompiler)
+  else ()
+    target_link_libraries(ref_nri PRIVATE d3dcompiler_47) # MinGW names it after the DLL
+  endif ()
+  target_include_directories(ref_nri PRIVATE "../extern/SPIRV-Cross")
 else ()
   target_include_directories(ref_nri PRIVATE "${NRI_DIR}/External/vulkan/include")
   target_link_libraries(ref_nri PRIVATE volk VulkanMemoryAllocator)
 endif ()
 
-if (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
+if (${CMAKE_SYSTEM_NAME} MATCHES "Windows" AND RI_BACKEND STREQUAL "VULKAN")
   target_compile_definitions (ref_nri PRIVATE VK_USE_PLATFORM_WIN32_KHR)
 endif ()
 qf_set_output_dir(ref_nri libs)
-

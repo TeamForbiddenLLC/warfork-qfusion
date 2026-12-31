@@ -62,6 +62,9 @@ cvar_t *r_draworder;
 cvar_t *r_leafvis;
 
 cvar_t *r_shaderCache;
+cvar_t *r_gpuProfiler;
+cvar_t *r_accelStructures;
+cvar_t *r_gpuMips;
 cvar_t *r_shaderDebug;
 cvar_t *r_shaderValidate;
 cvar_t *r_shaderOptimize;
@@ -188,6 +191,9 @@ static void R_Register( const char *screenshotsPrefix )
 	// Set r_shaderCache to 0 when iterating on glsl_nri/*.glsl without bumping GLSL_BITS_VERSION,
 	// otherwise the on-disk SPIR-V cache keeps serving the shader you just edited away.
 	r_shaderCache = Cvar_Get( "r_shaderCache", "1", CVAR_ARCHIVE|CVAR_LATCH_VIDEO );
+	r_gpuProfiler = Cvar_Get( "r_gpuProfiler", "0", 0 ); // 1: totals once a second, 2: per-pass as well
+	r_accelStructures = Cvar_Get( "r_accelStructures", "0", CVAR_LATCH_VIDEO ); // nothing renders with them yet
+	r_gpuMips = Cvar_Get( "r_gpuMips", "0", CVAR_ARCHIVE|CVAR_LATCH_VIDEO ); // build texture mips with GPU blits instead of on the CPU
 	r_shaderDebug = Cvar_Get( "r_shaderDebug", "0", 0 );
 #ifdef NDEBUG
 	r_shaderValidate = Cvar_Get( "r_shaderValidate", "0", 0 );

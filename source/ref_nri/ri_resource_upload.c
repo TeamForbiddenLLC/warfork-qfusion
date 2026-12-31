@@ -4,6 +4,10 @@
 #include "ri_format.h"
 #include "ri_renderer.h"
 #include "ri_types.h"
+#include "ri_vk.h"
+#include "ri_mtl.h"
+#include "ri_d3d12.h"
+#include "ri_timeline.h"
 
 #include <stb_ds.h>
 
@@ -15,8 +19,7 @@
  * resets the staging offset, frees temporary buffers, resets the pool, and
  * begins the command buffer.  Returns the active VkCommandBuffer.
  */
-// Returns the active recording command buffer (backend-neutral RICmd), or NULL on backends where the
-// upload machinery is not yet implemented. VK callers read ->vk.cmd; the Metal copy path is Phase 3.
+// Metal keeps a blit encoder open for the whole recording (group->mtl.blit) and paces on a timeline.
 static struct RICmd_s *__AcquireCmd( struct RIDevice_s *device, struct RITransferCommandGroup_s *group )
 {
 #if ( DEVICE_IMPL_VULKAN )
@@ -44,8 +47,68 @@ static struct RICmd_s *__AcquireCmd( struct RIDevice_s *device, struct RITransfe
 		return &group->cmd[group->active_set];
 	}
 #endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		const size_t set = group->active_set;
+		if( !group->is_recording ) {
+			if( group->mtl.signalValues[set] > 0 )
+				RITimelineWait( device, &group->mtl.timeline, group->mtl.signalValues[set] );
+
+			group->staging_buffer_offset = 0;
+			for( size_t j = 0; j < (size_t)arrlen( group->temporary_buffers[set] ); j++ )
+				FreeRIBuffer( device, &group->temporary_buffers[set][j] );
+			arrsetlen( group->temporary_buffers[set], 0 );
+
+			// Both objects are autoreleased, but a recording can start outside a frame (map loading) and be
+			// committed inside one, so they are held explicitly until the flush.
+			void *pool = objc_autoreleasePoolPush();
+			group->cmd[set].mtl.cmd = mtlc_command_queue_command_buffer( group->queue->mtl.queue );
+			mtlc_command_buffer_retain( group->cmd[set].mtl.cmd );
+			group->mtl.blit = mtlc_command_buffer_blit_command_encoder( group->cmd[set].mtl.cmd );
+			mtlc_blit_command_encoder_retain( group->mtl.blit );
+			objc_autoreleasePoolPop( pool );
+			group->is_recording = true;
+		}
+		return &group->cmd[set];
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		const size_t set = group->active_set;
+		if( !group->is_recording ) {
+			RITimelineWait( device, &group->d3d12.timeline, group->d3d12.signalValues[set] );
+			group->staging_buffer_offset = 0;
+			for( size_t j = 0; j < (size_t)arrlen( group->temporary_buffers[set] ); j++ )
+				FreeRIBuffer( device, &group->temporary_buffers[set][j] );
+			arrsetlen( group->temporary_buffers[set], 0 );
+			RI_D3D12_ReclaimMips( device, (uint32_t)set );
+			BeginRICmd( device, &group->cmd[set] );
+			group->is_recording = true;
+		}
+		return &group->cmd[set];
+	}
+#endif
 	return NULL;
 }
+
+#if ( DEVICE_IMPL_MTL )
+// Ends the recording; the command buffer has to be committed or dropped by the caller first.
+static void __MTL_ReleaseRecording( struct RITransferCommandGroup_s *group )
+{
+	mtlc_blit_command_encoder_release( group->mtl.blit );
+	mtlc_command_buffer_release( group->cmd[group->active_set].mtl.cmd );
+	group->mtl.blit = mtlc_blit_command_encoder_from_id( NULL );
+	group->cmd[group->active_set].mtl.cmd = mtlc_command_buffer_from_id( NULL );
+	group->is_recording = false;
+}
+
+// A discrete GPU doesn't see a CPU write to Managed memory until it is announced.
+static void __MTL_PublishStaging( struct RIDevice_s *device, const struct RIMappedMemoryRange *range )
+{
+	if( !device->physicalAdapter.mtl.hasUnifiedMemory )
+		mtlc_buffer_did_modify_range( range->mtlBuffer, (struct ns_range){ range->offset, range->size } );
+}
+#endif
 
 /*
  * __InitTransferCommandGroup
@@ -116,6 +179,27 @@ static void __InitTransferCommandGroup( struct RIDevice_s *device, struct RITran
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		InitRITimeline( device, &group->mtl.timeline );
+		const struct RIBufferDesc_s desc = { .size = RI_RESOURCE_STAGE_BUFFER_SIZE, .usage = RI_BUFFER_USAGE_NONE, .memoryLocation = RI_MEMORY_HOST_UPLOAD };
+		for( size_t i = 0; i < RI_RESOURCE_MAX_SETS; i++ ) {
+			if( InitRIBuffer( device, &desc, &group->staging_buffer[i] ) != RI_SUCCESS )
+				Com_Printf( S_COLOR_YELLOW "Resource upload: no staging buffer, falling back to one per upload\n" );
+		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		InitRITimeline( device, &group->d3d12.timeline );
+		const struct RIBufferDesc_s desc = { .size = RI_RESOURCE_STAGE_BUFFER_SIZE, .usage = RI_BUFFER_USAGE_NONE, .memoryLocation = RI_MEMORY_HOST_UPLOAD };
+		for( size_t i = 0; i < RI_RESOURCE_MAX_SETS; i++ ) {
+			InitRICmd( device, &group->cmd_pool[i], &group->cmd[i] );
+			if( InitRIBuffer( device, &desc, &group->staging_buffer[i] ) != RI_SUCCESS )
+				Com_Printf( S_COLOR_YELLOW "Resource upload: no staging buffer, falling back to one per upload\n" );
+		}
+	}
+#endif
 }
 
 /*
@@ -145,6 +229,39 @@ static void __FreeTransferCommandGroup( struct RIDevice_s *device, struct RITran
 			vkDestroyFence( device->vk.device, group->vk.fences[i], NULL );
 			vkDestroySemaphore( device->vk.device, group->vk.semaphores[i], NULL );
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		if( group->is_recording ) {
+			// never committed; an encoder still has to be ended before it goes away
+			mtlc_blit_command_encoder_end_encoding( group->mtl.blit );
+			__MTL_ReleaseRecording( group );
+		}
+		if( RITimelinePending( &group->mtl.timeline ) > 0 )
+			RITimelineWait( device, &group->mtl.timeline, RITimelinePending( &group->mtl.timeline ) );
+		for( size_t i = 0; i < RI_RESOURCE_MAX_SETS; i++ ) {
+			for( size_t j = 0; j < (size_t)arrlen( group->temporary_buffers[i] ); j++ )
+				FreeRIBuffer( device, &group->temporary_buffers[i][j] );
+			arrfree( group->temporary_buffers[i] );
+			FreeRIBuffer( device, &group->staging_buffer[i] );
+		}
+		FreeRITimeline( device, &group->mtl.timeline );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		if( group->is_recording )
+			EndRICmd( device, &group->cmd[group->active_set] ); // never submitted
+		RITimelineWait( device, &group->d3d12.timeline, RITimelinePending( &group->d3d12.timeline ) );
+		for( size_t i = 0; i < RI_RESOURCE_MAX_SETS; i++ ) {
+			for( size_t j = 0; j < (size_t)arrlen( group->temporary_buffers[i] ); j++ )
+				FreeRIBuffer( device, &group->temporary_buffers[i][j] );
+			arrfree( group->temporary_buffers[i] );
+			FreeRIBuffer( device, &group->staging_buffer[i] );
+			FreeRICmd( device, &group->cmd[i], &group->cmd_pool[i] );
+		}
+		FreeRITimeline( device, &group->d3d12.timeline );
 	}
 #endif
 }
@@ -182,31 +299,46 @@ static inline uint64_t __LeastCommonMultiple( uint64_t a, uint64_t b )
  */
 static bool __AllocateFromStageBuffer( struct RIDevice_s *device, struct RITransferCommandGroup_s *group, size_t size, size_t alignment, struct RIMappedMemoryRange *out )
 {
+	const size_t set = group->active_set;
+	const size_t alignedSize = __AlignUpAny( size, alignment );
+	const size_t alignedOffset = __AlignUpAny( group->staging_buffer_offset, alignment );
+
+	if( alignedOffset >= RI_RESOURCE_STAGE_BUFFER_SIZE )
+		return false;
+	if( alignedSize > RI_RESOURCE_STAGE_BUFFER_SIZE - alignedOffset )
+		return false;
+
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		const size_t alignedSize = __AlignUpAny( size, alignment );
-		const size_t alignedOffset = __AlignUpAny( group->staging_buffer_offset, alignment );
-
-		if( alignedOffset >= RI_RESOURCE_STAGE_BUFFER_SIZE )
-			return false;
-		if( alignedSize > RI_RESOURCE_STAGE_BUFFER_SIZE - alignedOffset )
-			return false;
-
-		const size_t set = group->active_set;
 		VmaAllocationInfo vmaInfo = { 0 };
 		vmaGetAllocationInfo( device->vk.vmaAllocator, group->staging_buffer[set].vk.allocation, &vmaInfo );
-
-		out->offset = alignedOffset;
-		out->size = alignedSize;
 		out->data = (uint8_t *)vmaInfo.pMappedData + alignedOffset;
 		out->buffer = group->staging_buffer[set].vk.buffer;
 		out->alloc = NULL; /* belongs to the persistent staging buffer */
-
-		group->staging_buffer_offset = alignedOffset + alignedSize;
-		return true;
 	}
 #endif
-	return false;
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		uint8_t *data = RIBufferMappedData( device, &group->staging_buffer[set] );
+		if( !data )
+			return false;
+		out->data = data + alignedOffset;
+		out->mtlBuffer = group->staging_buffer[set].mtl.buffer;
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		uint8_t *data = RIBufferMappedData( device, &group->staging_buffer[set] );
+		if( !data )
+			return false;
+		out->data = data + alignedOffset;
+		out->d3d12Buffer = group->staging_buffer[set].d3d12.buffer;
+	}
+#endif
+	out->offset = alignedOffset;
+	out->size = alignedSize;
+	group->staging_buffer_offset = alignedOffset + alignedSize;
+	return true;
 }
 
 /*
@@ -252,15 +384,34 @@ static void __AllocateTemporaryBuffer( struct RIDevice_s *device, struct RITrans
 #endif
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		// Metal uploads copy synchronously in RI_ResourceEndCopy* (CPU memcpy for buffers, replaceRegion for
-		// textures), so the staging only needs plain CPU memory — no MTLBuffer. It is freed at End, so nothing
-		// accumulates. (The VK staging-ring / temporary-buffer bookkeeping does not apply here.)
-		(void)group;
+		const struct RIBufferDesc_s desc = { .size = size, .usage = RI_BUFFER_USAGE_NONE, .memoryLocation = RI_MEMORY_HOST_UPLOAD };
+		struct RIBuffer_s tmp = { 0 };
+		if( InitRIBuffer( device, &desc, &tmp ) != RI_SUCCESS ) {
+			Com_Printf( S_COLOR_RED "Resource upload: failed to allocate a %zu byte staging buffer\n", size );
+			memset( out, 0, sizeof( *out ) );
+			return;
+		}
+		arrpush( group->temporary_buffers[group->active_set], tmp );
 		out->offset = 0;
 		out->size = size;
-		out->data = malloc( size );
-		if( !out->data )
+		out->data = RIBufferMappedData( device, &tmp );
+		out->mtlBuffer = tmp.mtl.buffer;
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		const struct RIBufferDesc_s desc = { .size = size, .usage = RI_BUFFER_USAGE_NONE, .memoryLocation = RI_MEMORY_HOST_UPLOAD };
+		struct RIBuffer_s tmp = { 0 };
+		if( InitRIBuffer( device, &desc, &tmp ) != RI_SUCCESS ) {
+			Com_Printf( S_COLOR_RED "Resource upload: failed to allocate a %zu byte staging buffer\n", size );
 			memset( out, 0, sizeof( *out ) );
+			return;
+		}
+		arrpush( group->temporary_buffers[group->active_set], tmp );
+		out->offset = 0;
+		out->size = size;
+		out->data = RIBufferMappedData( device, &tmp );
+		out->d3d12Buffer = tmp.d3d12.buffer;
 	}
 #endif
 }
@@ -306,6 +457,11 @@ void RI_FreeResourceUploader( struct RIDevice_s *device, struct RIResourceUpload
 	memset( res, 0, sizeof( *res ) );
 }
 
+static inline bool __NeedsPostBarrier( uint32_t postState )
+{
+	return postState != RI_RESOURCE_STATE_UNDEFINED && postState != RI_RESOURCE_STATE_COPY_DST;
+}
+
 /* -----------------------------------------------------------------------
  * Buffer copy
  * ----------------------------------------------------------------------- */
@@ -327,57 +483,72 @@ void RI_ResourceEndCopyBuffer( struct RIDevice_s *device, struct RIResourceUploa
 		region.dstOffset = trans->offset;
 		region.size = trans->size;
 
-		VkCommandBuffer cmd = __AcquireCmd( device, &res->upload_resource )->vk.cmd;
+		struct RICmd_s *cmd = __AcquireCmd( device, &res->upload_resource );
 
-		if( trans->vk.current_stage != VK_PIPELINE_STAGE_2_COPY_BIT || trans->vk.current_access != VK_ACCESS_2_TRANSFER_WRITE_BIT ) {
-			VkBufferMemoryBarrier2 pre_barrier = { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2 };
-			pre_barrier.srcStageMask = trans->vk.current_stage;
-			pre_barrier.srcAccessMask = trans->vk.current_access;
-			pre_barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-			pre_barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			pre_barrier.buffer = trans->target.vk.buffer;
-			pre_barrier.offset = 0;
-			pre_barrier.size = VK_WHOLE_SIZE;
-
-			VkDependencyInfo pre_dependency_info = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-			pre_dependency_info.bufferMemoryBarrierCount = 1;
-			pre_dependency_info.pBufferMemoryBarriers = &pre_barrier;
-			vkCmdPipelineBarrier2( cmd, &pre_dependency_info );
+		if( trans->currentState != RI_RESOURCE_STATE_COPY_DST ) {
+			RICmdBufferBarrier( device, cmd, &( struct RIBufferBarrier_s ){
+				.buffer = &trans->target,
+				.before = trans->currentState,
+				.beforeStages = trans->currentStages,
+				.after = RI_RESOURCE_STATE_COPY_DST,
+				.afterStages = RI_BARRIER_STAGE_COPY,
+			} );
 		}
 
-		vkCmdCopyBuffer( cmd, trans->mapped.buffer, trans->target.vk.buffer, 1, &region );
+		vkCmdCopyBuffer( cmd->vk.cmd, trans->mapped.buffer, trans->target.vk.buffer, 1, &region );
 
-		if( trans->vk.post_stage != VK_PIPELINE_STAGE_2_COPY_BIT || trans->vk.post_access != VK_ACCESS_2_TRANSFER_WRITE_BIT ) {
-			// Only issue post-barrier if the post state is actually specified (non-zero stage)
-			if( trans->vk.post_stage != 0 ) {
-				VkBufferMemoryBarrier2 post_barrier = { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2 };
-				post_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-				post_barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-				post_barrier.dstStageMask = trans->vk.post_stage;
-				post_barrier.dstAccessMask = trans->vk.post_access;
-				post_barrier.buffer = trans->target.vk.buffer;
-				post_barrier.offset = 0;
-				post_barrier.size = VK_WHOLE_SIZE;
-
-				VkDependencyInfo post_dependency_info = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-				post_dependency_info.bufferMemoryBarrierCount = 1;
-				post_dependency_info.pBufferMemoryBarriers = &post_barrier;
-				vkCmdPipelineBarrier2( cmd, &post_dependency_info );
-			}
+		if( __NeedsPostBarrier( trans->postState ) ) {
+			RICmdBufferBarrier( device, cmd, &( struct RIBufferBarrier_s ){
+				.buffer = &trans->target,
+				.before = RI_RESOURCE_STATE_COPY_DST,
+				.beforeStages = RI_BARRIER_STAGE_COPY,
+				.after = trans->postState,
+				.afterStages = trans->postStages,
+			} );
 		}
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		{
-			// Unified memory: the target buffer is Shared (CPU-visible), so upload is a plain memcpy from the
-			// staging pointer — no blit encoder / transfer command buffer needed. (Discrete Private targets,
-			// which would need a blit, are deferred; hasUnifiedMemory forces Shared in InitRIBuffer.)
-			void *dst = RIBufferMappedData( device, &trans->target );
-			if( dst && trans->mapped.data )
-				memcpy( (uint8_t *)dst + trans->offset, trans->mapped.data, trans->size );
-			free( trans->mapped.data );
-			trans->mapped.data = NULL;
+		if( !trans->mapped.data )
+			return; // staging allocation failed (already logged)
+		if( trans->offset % 4 || trans->size % 4 ) {
+			// Blits work in units of 4 bytes on macOS, 16 bit indices don't. The ranges written this way belong
+			// to newly loaded geometry, which nothing in flight reads yet, so the CPU can write them directly.
+			uint8_t *dst = RIBufferMappedData( device, &trans->target );
+			assert( dst );
+			if( !dst )
+				return;
+			memcpy( dst + trans->offset, trans->mapped.data, trans->size );
+			if( !device->physicalAdapter.mtl.hasUnifiedMemory )
+				mtlc_buffer_did_modify_range( trans->target.mtl.buffer, (struct ns_range){ trans->offset, trans->size } );
+			return;
+		}
+		__MTL_PublishStaging( device, &trans->mapped );
+		__AcquireCmd( device, &res->upload_resource );
+		mtlc_blit_command_encoder_copy_buffer_to_buffer( res->upload_resource.mtl.blit, trans->mapped.mtlBuffer, trans->mapped.offset, trans->target.mtl.buffer, trans->offset, trans->size );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		if( !trans->mapped.data )
+			return; // staging allocation failed (already logged)
+		struct RICmd_s *cmd = __AcquireCmd( device, &res->upload_resource );
+		struct RIBufferBarrier_s barrier = {
+			.buffer = &trans->target,
+			.before = trans->currentState,
+			.beforeStages = trans->currentStages,
+			.after = RI_RESOURCE_STATE_COPY_DST,
+			.afterStages = RI_BARRIER_STAGE_COPY,
+		};
+		RICmdBufferBarrier( device, cmd, &barrier ); // also from COPY_DST, which a buffer doesn't stay in across submits
+		RI_D3D12_CmdCopyBuffer( cmd, &trans->mapped, &trans->target, trans->offset, trans->size );
+		if( __NeedsPostBarrier( trans->postState ) ) {
+			barrier.before = RI_RESOURCE_STATE_COPY_DST;
+			barrier.beforeStages = RI_BARRIER_STAGE_COPY;
+			barrier.after = trans->postState;
+			barrier.afterStages = trans->postStages;
+			RICmdBufferBarrier( device, cmd, &barrier );
 		}
 	}
 #endif
@@ -443,72 +614,175 @@ void RI_ResourceEndCopyTexture( struct RIDevice_s *device, struct RIResourceUplo
 		region.imageSubresource.layerCount = 1;
 		region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 
-		VkCommandBuffer cmd = __AcquireCmd( device, &res->upload_resource )->vk.cmd;
+		struct RICmd_s *cmd = __AcquireCmd( device, &res->upload_resource );
+		struct RIImageBarrier_s barrier = {
+			.texture = &trans->target,
+			.aspect = RI_BARRIER_ASPECT_COLOR,
+			.baseMip = (uint16_t)trans->mipOffset,
+			.mipCount = 1,
+			.baseLayer = (uint16_t)trans->arrayOffset,
+			.layerCount = 1,
+		};
 
-		if( trans->vk.current_stage != VK_PIPELINE_STAGE_2_COPY_BIT || trans->vk.current_access != VK_ACCESS_2_TRANSFER_WRITE_BIT ) {
-			VkImageMemoryBarrier2 pre_barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-			pre_barrier.srcStageMask = trans->vk.current_stage;
-			pre_barrier.srcAccessMask = trans->vk.current_access;
-			pre_barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-			pre_barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			pre_barrier.oldLayout = trans->vk.current_layout;
-			pre_barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-			pre_barrier.image = trans->target.vk.image;
-			pre_barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			pre_barrier.subresourceRange.baseMipLevel = trans->mipOffset;
-			pre_barrier.subresourceRange.levelCount = 1;
-			pre_barrier.subresourceRange.baseArrayLayer = trans->arrayOffset;
-			pre_barrier.subresourceRange.layerCount = 1;
-
-			VkDependencyInfo pre_dependency_info = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-			pre_dependency_info.imageMemoryBarrierCount = 1;
-			pre_dependency_info.pImageMemoryBarriers = &pre_barrier;
-			vkCmdPipelineBarrier2( cmd, &pre_dependency_info );
+		if( trans->currentState != RI_RESOURCE_STATE_COPY_DST ) {
+			barrier.before = trans->currentState;
+			barrier.beforeStages = trans->currentStages;
+			barrier.after = RI_RESOURCE_STATE_COPY_DST;
+			barrier.afterStages = RI_BARRIER_STAGE_COPY;
+			RICmdImageBarrier( device, cmd, &barrier );
 		}
 
-		vkCmdCopyBufferToImage( cmd, trans->mapped.buffer, trans->target.vk.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region );
+		vkCmdCopyBufferToImage( cmd->vk.cmd, trans->mapped.buffer, trans->target.vk.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region );
 
-		if( trans->vk.post_stage != VK_PIPELINE_STAGE_2_COPY_BIT || trans->vk.post_access != VK_ACCESS_2_TRANSFER_WRITE_BIT ) {
-			// Only issue post-barrier if the post state is actually specified (non-zero stage)
-			if( trans->vk.post_stage != 0 ) {
-				VkImageMemoryBarrier2 post_barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-				post_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-				post_barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-				post_barrier.dstStageMask = trans->vk.post_stage;
-				post_barrier.dstAccessMask = trans->vk.post_access;
-				post_barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-				post_barrier.newLayout = trans->vk.post_layout != VK_IMAGE_LAYOUT_UNDEFINED ? trans->vk.post_layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				post_barrier.image = trans->target.vk.image;
-				post_barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-				post_barrier.subresourceRange.baseMipLevel = trans->mipOffset;
-				post_barrier.subresourceRange.levelCount = 1;
-				post_barrier.subresourceRange.baseArrayLayer = trans->arrayOffset;
-				post_barrier.subresourceRange.layerCount = 1;
-
-				VkDependencyInfo post_dependency_info = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-				post_dependency_info.imageMemoryBarrierCount = 1;
-				post_dependency_info.pImageMemoryBarriers = &post_barrier;
-				vkCmdPipelineBarrier2( cmd, &post_dependency_info );
-			}
+		if( __NeedsPostBarrier( trans->postState ) ) {
+			barrier.before = RI_RESOURCE_STATE_COPY_DST;
+			barrier.beforeStages = RI_BARRIER_STAGE_COPY;
+			barrier.after = trans->postState;
+			barrier.afterStages = trans->postStages;
+			RICmdImageBarrier( device, cmd, &barrier );
 		}
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		{
-			// Direct CPU upload into the (Shared/Managed) texture from the staging pointer the caller filled.
-			// No blit encoder / command buffer: Metal's replaceRegion handles the copy (and Managed sync).
-			// The caller wrote rows at alignRowPitch (RI_ResourceBeginCopyTexture), so that is bytesPerRow.
-			struct mtlc_region region = {
-				.origin = { .x = trans->x, .y = trans->y, .z = trans->z },
-				.size = { .width = trans->width, .height = trans->height, .depth = trans->depth },
-			};
-			if( trans->mapped.data )
-				mtlc_texture_replace_region( trans->target.mtl.texture, region, trans->mipOffset, trans->arrayOffset,
-											 trans->mapped.data, trans->alignRowPitch, ( trans->depth > 1 ) ? trans->alignSlicePitch : 0 );
-			free( trans->mapped.data );
-			trans->mapped.data = NULL;
+		if( !trans->mapped.data )
+			return; // staging allocation failed (already logged)
+		__MTL_PublishStaging( device, &trans->mapped );
+		__AcquireCmd( device, &res->upload_resource );
+		mtlc_blit_command_encoder_copy_buffer_to_texture( res->upload_resource.mtl.blit, trans->mapped.mtlBuffer, trans->mapped.offset, trans->alignRowPitch, trans->alignSlicePitch,
+														  (struct mtlc_size){ .width = trans->width, .height = trans->height, .depth = Q_MAX( trans->depth, 1 ) }, trans->target.mtl.texture,
+														  trans->arrayOffset, trans->mipOffset, (struct mtlc_origin){ .x = trans->x, .y = trans->y, .z = trans->z } );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		if( !trans->mapped.data )
+			return; // staging allocation failed (already logged)
+		struct RICmd_s *cmd = __AcquireCmd( device, &res->upload_resource );
+		struct RIImageBarrier_s barrier = {
+			.texture = &trans->target,
+			.before = trans->currentState,
+			.beforeStages = trans->currentStages,
+			.after = RI_RESOURCE_STATE_COPY_DST,
+			.afterStages = RI_BARRIER_STAGE_COPY,
+			.aspect = RI_BARRIER_ASPECT_COLOR,
+			.baseMip = (uint16_t)trans->mipOffset,
+			.mipCount = 1,
+			.baseLayer = (uint16_t)trans->arrayOffset,
+			.layerCount = 1,
+		};
+		if( trans->currentState != RI_RESOURCE_STATE_COPY_DST )
+			RICmdImageBarrier( device, cmd, &barrier );
+		RI_D3D12_CmdCopyToTexture( cmd, trans );
+		if( __NeedsPostBarrier( trans->postState ) ) {
+			barrier.before = RI_RESOURCE_STATE_COPY_DST;
+			barrier.beforeStages = RI_BARRIER_STAGE_COPY;
+			barrier.after = trans->postState;
+			barrier.afterStages = trans->postStages;
+			RICmdImageBarrier( device, cmd, &barrier );
 		}
+	}
+#endif
+}
+
+/* -----------------------------------------------------------------------
+ * Mip generation
+ * ----------------------------------------------------------------------- */
+
+bool RI_FormatSupportsMipGeneration( struct RIDevice_s *device, uint32_t format )
+{
+	const struct RIFormatProps_s *props = GetRIFormatProps( format );
+	if( !props || props->blockWidth > 1 )
+		return false; // compressed images can't be blitted into
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		VkFormatProperties properties = { 0 };
+		vkGetPhysicalDeviceFormatProperties( device->physicalAdapter.vk.physicalDevice, RIFormatToVK( format ), &properties );
+		const VkFormatFeatureFlags required = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+		return ( properties.optimalTilingFeatures & required ) == required;
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) )
+		return RI_MTL_FormatSupportsMipmaps( format );
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_FormatSupportsMipGeneration( device, format );
+	}
+#endif
+	return false;
+}
+
+void RI_ResourceGenerateMips( struct RIDevice_s *device, struct RIResourceUploader_s *res, const struct RIGenerateMipsDesc_s *desc )
+{
+	if( desc->mipNum <= 1 )
+		return;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		// vkCmdBlitImage needs a graphics queue, so this has to go through upload_resource, never copy_resource
+		struct RICmd_s *cmd = __AcquireCmd( device, &res->upload_resource );
+		const uint32_t layerNum = Q_MAX( desc->layerNum, 1 );
+
+		struct RIImageBarrier_s barriers[2];
+		barriers[0] = (struct RIImageBarrier_s){
+			.texture = &desc->target,
+			.before = desc->currentState,
+			.beforeStages = desc->currentStages,
+			.after = RI_RESOURCE_STATE_COPY_SRC,
+			.afterStages = RI_BARRIER_STAGE_BLIT,
+			.aspect = RI_BARRIER_ASPECT_COLOR,
+			.baseMip = 0,
+			.mipCount = 1,
+			.baseLayer = (uint16_t)desc->arrayOffset,
+			.layerCount = (uint16_t)layerNum,
+		};
+		barriers[1] = barriers[0];
+		barriers[1].before = RI_RESOURCE_STATE_UNDEFINED;
+		// discarded, but an earlier frame may still be sampling them
+		barriers[1].beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS;
+		barriers[1].after = RI_RESOURCE_STATE_COPY_DST;
+		barriers[1].baseMip = 1;
+		barriers[1].mipCount = (uint16_t)( desc->mipNum - 1 );
+		RICmdBarrier( device, cmd, &( struct RIBarrierGroupDesc_s ){ .imageBarriers = barriers, .numImageBarriers = 2 } );
+
+		for( uint32_t i = 1; i < desc->mipNum; i++ ) {
+			VkImageBlit region = { 0 };
+			region.srcSubresource = (VkImageSubresourceLayers){ VK_IMAGE_ASPECT_COLOR_BIT, i - 1, desc->arrayOffset, layerNum };
+			region.srcOffsets[1] = (VkOffset3D){ (int32_t)Q_MAX( desc->width >> ( i - 1 ), 1 ), (int32_t)Q_MAX( desc->height >> ( i - 1 ), 1 ), 1 };
+			region.dstSubresource = (VkImageSubresourceLayers){ VK_IMAGE_ASPECT_COLOR_BIT, i, desc->arrayOffset, layerNum };
+			region.dstOffsets[1] = (VkOffset3D){ (int32_t)Q_MAX( desc->width >> i, 1 ), (int32_t)Q_MAX( desc->height >> i, 1 ), 1 };
+			vkCmdBlitImage( cmd->vk.cmd, desc->target.vk.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, desc->target.vk.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR );
+
+			// this level is the next one's source
+			struct RIImageBarrier_s toSrc = barriers[0];
+			toSrc.before = RI_RESOURCE_STATE_COPY_DST;
+			toSrc.beforeStages = RI_BARRIER_STAGE_BLIT;
+			toSrc.baseMip = (uint16_t)i;
+			RICmdImageBarrier( device, cmd, &toSrc );
+		}
+
+		struct RIImageBarrier_s post = barriers[0];
+		post.before = RI_RESOURCE_STATE_COPY_SRC;
+		post.beforeStages = RI_BARRIER_STAGE_BLIT;
+		post.after = desc->postState;
+		post.afterStages = desc->postStages;
+		post.mipCount = (uint16_t)desc->mipNum;
+		RICmdImageBarrier( device, cmd, &post );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		// Rebuilds every layer, not just the requested ones. Layers whose mip 0 isn't there yet get theirs when
+		// it is, so the chain is right once the last layer has been through here.
+		__AcquireCmd( device, &res->upload_resource );
+		mtlc_blit_command_encoder_generate_mipmaps( res->upload_resource.mtl.blit, desc->target.mtl.texture );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		struct RICmd_s *cmd = __AcquireCmd( device, &res->upload_resource );
+		RI_D3D12_CmdGenerateMips( device, cmd, (uint32_t)res->upload_resource.active_set, desc );
 	}
 #endif
 }
@@ -516,47 +790,9 @@ void RI_ResourceEndCopyTexture( struct RIDevice_s *device, struct RIResourceUplo
 /* -----------------------------------------------------------------------
  * Submit
  *
- * Mirrors VKFlushResourceUpdate() in resource_loader.zig.
- * Ends and submits the upload command buffer with a binary fence signal,
- * then advances to the next set.  No-ops if nothing was recorded.
+ * Ends and submits the upload command buffer, signalling the set's fence and
+ * semaphore, then advances to the next set. No-ops if nothing was recorded.
  * ----------------------------------------------------------------------- */
-
-// void RI_ResourceSubmit( struct RIDevice_s *device, struct RIResourceUploader_s *res )
-//{
-//	struct RITransferCommandGroup_s *group = &res->upload_resource;
-//	if( !group->is_recording )
-//		return;
-//
-// #if ( DEVICE_IMPL_VULKAN )
-//	const size_t set = group->active_set;
-//
-//	VK_WrapResult( vkEndCommandBuffer( group->cmd[set].vk.cmd ) );
-//
-//	VkCommandBufferSubmitInfo cmdSubmit = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO };
-//	cmdSubmit.commandBuffer = group->cmd[set].vk.cmd;
-//
-//	VkSemaphoreSubmitInfo signalSem = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
-//	signalSem.semaphore = group->vk.semaphores[set];
-//	signalSem.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-//	signalSem.value = 0; /* binary semaphore */
-//
-//	/* Fence must be in signalled state before we reset it; assert to catch bugs. */
-//	assert( vkGetFenceStatus( device->vk.device, group->vk.fences[set] ) == VK_SUCCESS );
-//	VK_WrapResult( vkResetFences( device->vk.device, 1, &group->vk.fences[set] ) );
-//
-//	VkSubmitInfo2 submitInfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
-//	submitInfo.commandBufferInfoCount = 1;
-//	submitInfo.pCommandBufferInfos = &cmdSubmit;
-//	submitInfo.signalSemaphoreInfoCount = 1;
-//	submitInfo.pSignalSemaphoreInfos = &signalSem;
-//
-//	VK_WrapResult( vkQueueSubmit2( group->queue->vk.queue, 1, &submitInfo, group->vk.fences[set] ) );
-//
-//	group->active_set = ( set + 1 ) % RI_RESOURCE_MAX_SETS;
-//	group->is_recording = false;
-//	group->staging_buffer_offset = 0;
-// #endif
-// }
 
 #if ( DEVICE_IMPL_VULKAN )
 struct RIResourceUploaderVKResult_s RI_VKFlushResourceUpdate( struct RIDevice_s *device, struct RIResourceUploader_s *res, size_t num_semaphores, VkSemaphoreSubmitInfo *wait_semaphore_info )
@@ -613,5 +849,36 @@ struct RIResourceUploaderVKResult_s RI_VKFlushResourceUpdate( struct RIDevice_s 
 			},
 		.signaled = true,
 	};
+}
+#endif
+
+#if ( DEVICE_IMPL_MTL )
+void RI_MTLFlushResourceUpdate( struct RIDevice_s *device, struct RIResourceUploader_s *res )
+{
+	struct RITransferCommandGroup_s *group = &res->upload_resource;
+	const size_t set = group->active_set;
+	if( !group->is_recording )
+		return;
+	mtlc_blit_command_encoder_end_encoding( group->mtl.blit );
+	group->mtl.signalValues[set] = RITimelineNext( &group->mtl.timeline );
+	mtlc_command_buffer_encode_signal_event( group->cmd[set].mtl.cmd, group->mtl.timeline.mtl.event, group->mtl.signalValues[set] );
+	mtlc_command_buffer_commit( group->cmd[set].mtl.cmd );
+	__MTL_ReleaseRecording( group );
+	group->active_set = ( set + 1 ) % RI_RESOURCE_MAX_SETS;
+}
+#endif
+
+#if ( DEVICE_IMPL_D3D12 )
+void RI_D3D12FlushResourceUpdate( struct RIDevice_s *device, struct RIResourceUploader_s *res )
+{
+	struct RITransferCommandGroup_s *group = &res->upload_resource;
+	const size_t set = group->active_set;
+	if( !group->is_recording )
+		return;
+	EndRICmd( device, &group->cmd[set] );
+	group->d3d12.signalValues[set] = RITimelineNext( &group->d3d12.timeline );
+	RI_D3D12_Submit( device, group->queue, &group->cmd[set], &group->d3d12.timeline, group->d3d12.signalValues[set] );
+	group->is_recording = false;
+	group->active_set = ( set + 1 ) % RI_RESOURCE_MAX_SETS;
 }
 #endif

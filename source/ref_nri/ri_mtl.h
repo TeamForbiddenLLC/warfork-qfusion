@@ -10,11 +10,16 @@
 
 #if DEVICE_IMPL_MTL
 
-// RI_Format_e <-> MTLPixelFormat. metal-c currently exposes only a curated subset of MTLPixelFormat
-// (see enum mtlc_pixel_format in metal-c/types.h); formats without a binding map to
-// MTLC_PIXEL_FORMAT_INVALID. Extend both the metal-c enum and this map as later phases need more.
+// RI_Format_e <-> MTLPixelFormat; formats without an equivalent map to MTLC_PIXEL_FORMAT_INVALID.
 enum mtlc_pixel_format RIFormatToMTL( uint32_t format );
 enum RI_Format_e MTLToRIFormat( enum mtlc_pixel_format format );
+// Whether a blit encoder can build this format's mips: it has to be both filterable and color-renderable.
+bool RI_MTL_FormatSupportsMipmaps( uint32_t format );
+
+// The game never returns to a Cocoa run loop, so nothing drains the thread's autorelease pool. Anything that
+// makes autoreleased Metal objects outside a frame brackets itself with these.
+extern void *objc_autoreleasePoolPush( void );
+extern void objc_autoreleasePoolPop( void * );
 
 #endif
 

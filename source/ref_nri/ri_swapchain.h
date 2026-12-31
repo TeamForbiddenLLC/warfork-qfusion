@@ -63,6 +63,11 @@ struct RISwapchain_s {
 			uint32_t acquireFailed : 1;               // last acquire produced no drawable; skip present this frame
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RID3D12Swapchain_s *swapchain;
+		} d3d12;
+#endif
 	};
 };
 

@@ -111,6 +111,14 @@ struct RIBuffer_s {
 			uint8_t storageMode; // enum mtlc_storage_mode chosen at create from usage (Shared/Managed/Private)
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RID3D12Buffer_s *buffer;
+			uint64_t gpuAddress;
+			void *mapped; // NULL for RI_MEMORY_DEVICE
+			uint64_t size;
+		} d3d12;
+#endif
 	};
 };
 
@@ -140,6 +148,7 @@ enum RIResourceState_e {
 	RI_RESOURCE_STATE_ACCEL_WRITE = 0x10000,     // acceleration structure build write
 	RI_RESOURCE_STATE_CLEAR_STORAGE = 0x20000,   // GENERAL, vkCmdClear* transfer write
 	RI_RESOURCE_STATE_HOST_READ = 0x40000,       // buffer only; carries no image layout
+	RI_RESOURCE_STATE_ACCEL_BUILD_INPUT = 0x80000, // buffer only; geometry or instances read by a build
 
 	// Named composite mirroring the OR'd value callers used before the set was widened.
 	RI_RESOURCE_STATE_UNORDERED_ACCESS = RI_RESOURCE_STATE_STORAGE_READ | RI_RESOURCE_STATE_STORAGE_WRITE,
@@ -163,6 +172,12 @@ enum RIBarrierStages_e {
 	// src stage to chain to it.
 	RI_BARRIER_STAGE_COLOR_ATTACHMENT = 0x200,
 	RI_BARRIER_STAGE_HOST = 0x400,
+	// Every GPU stage. Needed as a before-stage when discarding (before == UNDEFINED) a render target that
+	// an earlier frame may still be reading or writing: UNDEFINED alone derives no stage, so the barrier
+	// would wait for nothing. As a before-stage it also makes all earlier writes available.
+	RI_BARRIER_STAGE_ALL_COMMANDS = 0x800,
+	// EARLY + LATE_FRAGMENT_TESTS, for discarding a depth buffer that an earlier frame wrote.
+	RI_BARRIER_STAGE_DEPTH_STENCIL = 0x1000,
 
 	RI_BARRIER_STAGE_ALL_GRAPHICS = RI_BARRIER_STAGE_VERTEX | RI_BARRIER_STAGE_FRAGMENT,
 	RI_BARRIER_STAGE_ALL_SHADER = RI_BARRIER_STAGE_VERTEX | RI_BARRIER_STAGE_FRAGMENT |
@@ -192,6 +207,11 @@ struct RITexture_s {
 			uint32_t fmt; // enum mtlc_pixel_format; cached so views/attachments don't re-query
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RID3D12Texture_s *texture;
+		} d3d12;
+#endif
 	};
 };
 
@@ -210,6 +230,11 @@ struct RITextureView_s {
 			// newTextureView derived from it. Store the (possibly derived) texture handle.
 			struct mtlc_texture texture;
 		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RID3D12View_s *view; // one CPU descriptor per way the texture may be used
+		} d3d12;
 #endif
 	};
 };

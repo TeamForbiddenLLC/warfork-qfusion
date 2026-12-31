@@ -5,8 +5,10 @@
 #include <qstr.h>
 
 #include "ri_conversion.h"
+#include "ri_conversion_mtl.h"
 #include "ri_gpu_preset.h"
 #include "ri_vk.h"
+#include "ri_d3d12.h"
 #include "ri_mtl.h"
 
 #include "ri_types.h"
@@ -43,6 +45,8 @@ const static char *DefaultDeviceExtension[] = {
 
 	VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME,
 	VK_EXT_DEVICE_FAULT_EXTENSION_NAME,
+	// Live per-heap usage/budget for RIQueryMemoryStats
+	VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
 	// Fragment shader interlock extension to be used for ROV type functionality in Vulkan
 	VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME,
 
@@ -360,7 +364,6 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 					physicalAdapter->uploadBufferOffsetAlignment = (uint32_t)limits->optimalBufferCopyOffsetAlignment;
 					physicalAdapter->bufferShaderResourceOffsetAlignment = (uint32_t)Q_MAX( limits->minTexelBufferOffsetAlignment, limits->minStorageBufferOffsetAlignment );
 					physicalAdapter->constantBufferOffsetAlignment = (uint32_t)limits->minUniformBufferOffsetAlignment;
-					// physicalAdapter->scratchBufferOffsetAlignment = accelerationStructureProps.minAccelerationStructureScratchOffsetAlignment;
 					// physicalAdapter->shaderBindingTableAlignment = rayTracingProps.shaderGroupBaseAlignment;
 
 					physicalAdapter->pipelineLayoutDescriptorSetMaxNum = limits->maxBoundDescriptorSets;
@@ -568,6 +571,11 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_EnumerateAdapters( adapters, numAdapters );
+	}
+#endif
 	return RI_SUCCESS;
 }
 
@@ -609,6 +617,14 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 					Com_Printf( "Enabled Extension: %s", DefaultDeviceExtension[idx] );
 					arrpush( enabledExtensionNames, DefaultDeviceExtension[idx] );
 				}
+			}
+
+			if( init->enableAccelStructures && __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME ) ) &&
+				__VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME ) ) ) {
+				arrpush( enabledExtensionNames, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME );
+				arrpush( enabledExtensionNames, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME );
+				if( __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_RAY_QUERY_EXTENSION_NAME ) ) )
+					arrpush( enabledExtensionNames, VK_KHR_RAY_QUERY_EXTENSION_NAME );
 			}
 
 			for( size_t i = 0; i < extensionNum; i++ ) {
@@ -774,8 +790,28 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 				R_VK_ADD_STRUCT( &features, &lineRasterizationFeatures );
 			}
 
+			VkPhysicalDeviceAccelerationStructureFeaturesKHR accelFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
+				R_VK_ADD_STRUCT( &features, &accelFeatures );
+			}
+
+			VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_RAY_QUERY_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
+				R_VK_ADD_STRUCT( &features, &rayQueryFeatures );
+			}
+
 			vkGetPhysicalDeviceFeatures2( physicalAdapter->vk.physicalDevice, &features );
+			device->vk.occlusionQueryPrecise = features.features.occlusionQueryPrecise;
+			device->accelStructures = accelFeatures.accelerationStructure && features12.bufferDeviceAddress;
+			device->rayQuery = device->accelStructures && rayQueryFeatures.rayQuery;
+			if( device->accelStructures ) {
+				VkPhysicalDeviceAccelerationStructurePropertiesKHR accelProps = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+				VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &accelProps };
+				vkGetPhysicalDeviceProperties2( physicalAdapter->vk.physicalDevice, &properties );
+				device->physicalAdapter.scratchBufferOffsetAlignment = accelProps.minAccelerationStructureScratchOffsetAlignment;
+			}
 			device->physicalAdapter.vk.isAMDDeviceCoherentMemorySupported = coherentMemoryFeatures.deviceCoherentMemory;
+			device->vk.hostQueryReset = features12.hostQueryReset;
 
 			// Timeline semaphores are mandatory on any Vulkan 1.2+ device (and are enabled wholesale via
 			// the feature chain above); the frame timeline + GPU profiler now depend on them. Guard
@@ -859,6 +895,12 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 					createInfo.flags |= VMA_ALLOCATOR_CREATE_AMD_DEVICE_COHERENT_MEMORY_BIT;
 				}
 
+				device->vk.memoryBudget =
+					__VK_isExtensionNamesSupported( qCToStrRef( VK_EXT_MEMORY_BUDGET_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) );
+				if( device->vk.memoryBudget ) {
+					createInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+				}
+
 				result = vmaCreateAllocator( &createInfo, &device->vk.vmaAllocator );
 				if( !VK_WrapResult( result ) ) {
 					riResult = RI_FAIL;
@@ -890,8 +932,16 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 					device->queues[i].mtl.queue = queue;
 					device->queues[i].mtl.queueType = (uint8_t)i;
 				}
+				device->accelStructures = init->enableAccelStructures && mtlc_device_supports_raytracing( mtlDevice );
+				device->rayQuery = device->accelStructures;
+				device->physicalAdapter.scratchBufferOffsetAlignment = 256;
 			}
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		riResult = RI_D3D12_InitDevice( init, device );
 	}
 #endif
 	return riResult;
@@ -1026,6 +1076,11 @@ int InitRIRenderer( const struct RIBackendInit_s *init )
 		(void)init;
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_InitRenderer( init );
+	}
+#endif
 	return RI_SUCCESS;
 }
 
@@ -1052,6 +1107,12 @@ struct RIDescriptor_s RIDescriptorUniformBuffer( struct RIDevice_s *dev, struct 
 		desc.mtl.range = range;
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		desc.d3d12.gpuAddress = buffer ? buffer->d3d12.gpuAddress + offset : 0;
+		desc.d3d12.range = range;
+	}
+#endif
 	if( buffer && buffer->cookie )
 		desc.cookie = hash_u64( hash_u64( hash_u64( buffer->cookie, desc.type ), offset ), range );
 	return desc;
@@ -1076,6 +1137,12 @@ struct RIDescriptor_s RIDescriptorStorageBuffer( struct RIDevice_s *dev, struct 
 		desc.mtl.range = range;
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		desc.d3d12.gpuAddress = buffer ? buffer->d3d12.gpuAddress + offset : 0;
+		desc.d3d12.range = range;
+	}
+#endif
 	if( buffer && buffer->cookie )
 		desc.cookie = hash_u64( hash_u64( hash_u64( buffer->cookie, desc.type ), offset ), range );
 	return desc;
@@ -1096,6 +1163,11 @@ struct RIDescriptor_s RIDescriptorSampledImage( struct RIDevice_s *dev, struct R
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		desc.mtl.texture = view ? view->mtl.texture : mtlc_texture_from_id( NULL );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		desc.d3d12.cpuHandle = view ? RI_D3D12_ViewDescriptor( view, false ) : 0;
 	}
 #endif
 	if( view && view->cookie )
@@ -1120,6 +1192,11 @@ struct RIDescriptor_s RIDescriptorStorageImage( struct RIDevice_s *dev, struct R
 		desc.mtl.texture = view ? view->mtl.texture : mtlc_texture_from_id( NULL );
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		desc.d3d12.cpuHandle = view ? RI_D3D12_ViewDescriptor( view, true ) : 0;
+	}
+#endif
 	if( view && view->cookie )
 		desc.cookie = hash_u64( view->cookie, desc.type );
 	return desc;
@@ -1142,6 +1219,11 @@ struct RIDescriptor_s RIDescriptorSampler( struct RIDevice_s *dev, struct RISamp
 		desc.mtl.sampler = sampler ? sampler->mtl.sampler : NULL;
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		desc.d3d12.cpuHandle = sampler ? sampler->d3d12.cpuHandle : 0;
+	}
+#endif
 	if( sampler && sampler->cookie )
 		desc.cookie = hash_u64( sampler->cookie, desc.type );
 	return desc;
@@ -1157,6 +1239,11 @@ struct RIDescriptor_s RIDescriptorAccelerationStructure( struct RIDevice_s *dev,
 		desc.vk.accelStructure = as ? as->vk.handle : VK_NULL_HANDLE;
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		desc.d3d12.gpuAddress = as ? as->d3d12.storage.d3d12.gpuAddress : 0;
+	}
+#endif
 	if( as && as->cookie )
 		desc.cookie = hash_u64( as->cookie, desc.type );
 	return desc;
@@ -1168,6 +1255,12 @@ void FreeRISampler( struct RIDevice_s *dev, struct RISampler_s *sampler )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		if( sampler->vk.sampler )
 			vkDestroySampler( dev->vk.device, sampler->vk.sampler, NULL );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		if( sampler->d3d12.cpuHandle )
+			RI_D3D12_FreeSampler( dev, sampler );
 	}
 #endif
 	memset( sampler, 0, sizeof( struct RISampler_s ) );
@@ -1184,44 +1277,52 @@ uint64_t RIResourceEpoch( void )
 
 void FreeRIFree( struct RIDevice_s *dev, struct RIFree_s *mem )
 {
-	s_riResourceEpoch++;
-	assert( free );
+	assert( mem );
 	switch( mem->type ) {
-#if ( DEVICE_IMPL_VULKAN )
-		case RI_FREE_VK_IMAGE:
-			vkDestroyImage( dev->vk.device, mem->vkImage, NULL );
+		case RI_FREE_BUFFER:
+			FreeRIBuffer( dev, &mem->buffer );
 			break;
-		case RI_FREE_VK_IMAGEVIEW:
-			vkDestroyImageView( dev->vk.device, mem->vkImageView, NULL );
+		case RI_FREE_TEXTURE:
+			FreeRITexture( dev, &mem->texture );
 			break;
-		case RI_FREE_VK_SAMPLER:
-			vkDestroySampler( dev->vk.device, mem->vkSampler, NULL );
+		case RI_FREE_TEXTURE_VIEW:
+			FreeRITextureView( dev, &mem->view );
 			break;
-		case RI_FREE_VK_VMA_AllOC:
-			vmaFreeMemory( dev->vk.vmaAllocator, mem->vmaAlloc );
+		case RI_FREE_SAMPLER:
+			FreeRISampler( dev, &mem->sampler );
 			break;
-		case RI_FREE_VK_BUFFER:
-			vkDestroyBuffer( dev->vk.device, mem->vkBuffer, NULL );
+		case RI_FREE_PIPELINE:
+			FreeRIPipeline( dev, &mem->pipeline );
 			break;
-		case RI_FREE_VK_BUFFER_VIEW:
-			vkDestroyBufferView( dev->vk.device, mem->vkBufferView, NULL );
-			break;
-		case RI_FREE_VK_PIPELINE:
-			vkDestroyPipeline( dev->vk.device, mem->vkPipeline, NULL );
-			break;
-#endif
-#if ( DEVICE_IMPL_MTL )
-		case RI_FREE_MTL_BUFFER:
-			mtlc_buffer_release( mem->mtlBuffer );
-			break;
-		case RI_FREE_MTL_TEXTURE:
-			mtlc_texture_release( mem->mtlTexture );
-			break;
-#endif
 		default:
 			assert( false ); // invalid type to free
 			break;
 	}
+}
+
+void RIDrainFreeList( struct RIDevice_s *dev, struct RIFree_s **freeList )
+{
+	for( size_t i = 0; i < arrlen( *freeList ); i++ )
+		FreeRIFree( dev, &( *freeList )[i] );
+	arrsetlen( *freeList, 0 );
+}
+
+void RIDeferFreeBuffer( struct RIFree_s **freeList, struct RIBuffer_s *buffer )
+{
+	if( IsRIBufferValid( buffer ) ) {
+		const struct RIFree_s entry = { .type = RI_FREE_BUFFER, .buffer = *buffer };
+		arrpush( *freeList, entry );
+	}
+	memset( buffer, 0, sizeof( *buffer ) );
+}
+
+void RIDeferFreeSampler( struct RIFree_s **freeList, struct RISampler_s *sampler )
+{
+	if( IsRISamplerValid( sampler ) ) {
+		const struct RIFree_s entry = { .type = RI_FREE_SAMPLER, .sampler = *sampler };
+		arrpush( *freeList, entry );
+	}
+	memset( sampler, 0, sizeof( *sampler ) );
 }
 
 #if ( DEVICE_IMPL_VULKAN )
@@ -1239,6 +1340,12 @@ static VkBufferUsageFlags RI_VK_BufferUsage( uint32_t usage )
 		flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 	if( usage & RI_BUFFER_USAGE_ARGUMENT_BUFFER )
 		flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+	if( usage & RI_BUFFER_USAGE_SCRATCH )
+		flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+	if( usage & RI_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPT )
+		flags |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+	if( usage & RI_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE )
+		flags |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	return flags;
 }
 #endif
@@ -1270,7 +1377,9 @@ int InitRIBuffer( struct RIDevice_s *dev, const struct RIBufferDesc_s *desc, str
 					allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 					break;
 			}
-			if( !VK_WrapResult( vmaCreateBuffer( dev->vk.vmaAllocator, &bufferCreateInfo, &allocInfo, &buffer->vk.buffer, &buffer->vk.allocation, NULL ) ) )
+			// builds need their scratch memory at an aligned device address, which buffers don't get by default
+			const VkDeviceSize alignment = ( desc->usage & RI_BUFFER_USAGE_SCRATCH ) ? Q_MAX( dev->physicalAdapter.scratchBufferOffsetAlignment, 1 ) : 1;
+			if( !VK_WrapResult( vmaCreateBufferWithAlignment( dev->vk.vmaAllocator, &bufferCreateInfo, &allocInfo, alignment, &buffer->vk.buffer, &buffer->vk.allocation, NULL ) ) )
 				return RI_FAIL;
 		}
 	}
@@ -1279,26 +1388,32 @@ int InitRIBuffer( struct RIDevice_s *dev, const struct RIBufferDesc_s *desc, str
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		{
 			// On unified memory (Apple Silicon) every buffer is CPU-visible, so even device-local buffers use
-			// Shared: the uploader fills them with a plain CPU copy (no staging blit / transfer command buffer).
-			// Only discrete GPUs keep device-local as Private (blit upload, deferred) and host as Managed.
+			// Shared. Discrete GPUs keep device-local as Private and host as Managed. Index buffers are the
+			// exception: 16 bit indices can start on a 2 byte boundary, which a macOS blit can't address, so they
+			// stay reachable from the CPU (see RI_ResourceEndCopyBuffer). Sizes are rounded up for the same reason.
 			enum mtlc_storage_mode storage;
 			mtlc_uinteger options;
 			if( dev->physicalAdapter.mtl.hasUnifiedMemory ) {
 				storage = MTLC_STORAGE_MODE_SHARED;
 				options = MTLC_RESOURCE_STORAGE_MODE_SHARED;
-			} else if( desc->memoryLocation == RI_MEMORY_DEVICE ) {
+			} else if( desc->memoryLocation == RI_MEMORY_DEVICE && !( desc->usage & RI_BUFFER_USAGE_INDEX_BUFFER ) ) {
 				storage = MTLC_STORAGE_MODE_PRIVATE;
 				options = MTLC_RESOURCE_STORAGE_MODE_PRIVATE;
 			} else {
 				storage = MTLC_STORAGE_MODE_MANAGED;
 				options = MTLC_RESOURCE_STORAGE_MODE_MANAGED;
 			}
-			struct mtlc_buffer mtlBuffer = mtlc_device_new_buffer( dev->mtl.device, (mtlc_uinteger)desc->size, options );
+			struct mtlc_buffer mtlBuffer = mtlc_device_new_buffer( dev->mtl.device, (mtlc_uinteger)Q_ALIGN_TO( desc->size, 4 ), options );
 			if( mtlc_buffer_is_nil( mtlBuffer ) )
 				return RI_FAIL;
 			buffer->mtl.buffer = mtlBuffer;
 			buffer->mtl.storageMode = (uint8_t)storage;
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_InitBuffer( dev, desc, buffer );
 	}
 #endif
 	return RI_SUCCESS;
@@ -1327,6 +1442,12 @@ void FreeRIBuffer( struct RIDevice_s *dev, struct RIBuffer_s *buffer )
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_FreeBuffer( buffer->d3d12.buffer );
+		memset( &buffer->d3d12, 0, sizeof( buffer->d3d12 ) );
+	}
+#endif
 }
 
 void *RIBufferMappedData( struct RIDevice_s *dev, struct RIBuffer_s *buffer )
@@ -1347,7 +1468,27 @@ void *RIBufferMappedData( struct RIDevice_s *dev, struct RIBuffer_s *buffer )
 		return NULL;
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return buffer->d3d12.mapped;
+	}
+#endif
 	return NULL;
+}
+
+void RIBufferFlush( struct RIDevice_s *dev, struct RIBuffer_s *buffer, uint64_t offset, uint64_t size )
+{
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		VK_WrapResult( vmaFlushAllocation( dev->vk.vmaAllocator, buffer->vk.allocation, offset, size ) );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		if( buffer->mtl.storageMode == MTLC_STORAGE_MODE_MANAGED )
+			mtlc_buffer_did_modify_range( buffer->mtl.buffer, (struct ns_range){ offset, size } );
+	}
+#endif
 }
 
 void FreeRITexture( struct RIDevice_s *dev, struct RITexture_s *tex )
@@ -1376,6 +1517,12 @@ void FreeRITexture( struct RIDevice_s *dev, struct RITexture_s *tex )
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_FreeTexture( tex->d3d12.texture );
+		tex->d3d12.texture = NULL;
+	}
+#endif
 }
 
 void FreeRITextureView( struct RIDevice_s *dev, struct RITextureView_s *view )
@@ -1389,6 +1536,11 @@ void FreeRITextureView( struct RIDevice_s *dev, struct RITextureView_s *view )
 				view->vk.image = VK_NULL_HANDLE;
 			}
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_FreeTextureView( view->d3d12.view );
 	}
 #endif
 	// Metal: every view this renderer makes aliases its texture's handle (InitRITextureView, the swapchain
@@ -1474,6 +1626,20 @@ int InitRITexture( struct RIDevice_s *dev, const struct RITextureDesc_s *desc, s
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		const struct RID3D12TextureDesc_s d3d12Desc = {
+			.width = desc->width,
+			.height = desc->height,
+			.format = desc->format,
+			.usage = desc->usage,
+			.mipNum = 1,
+			.layerNum = desc->cube ? 6 : 1,
+			.cube = desc->cube,
+		};
+		return RI_D3D12_InitTexture( dev, &d3d12Desc, tex );
+	}
+#endif
 	return RI_SUCCESS;
 }
 
@@ -1515,6 +1681,11 @@ int InitRITextureView( struct RIDevice_s *dev, const struct RITextureDesc_s *des
 		view->mtl.texture = tex->mtl.texture;
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_InitTextureView( dev, tex, -1, view );
+	}
+#endif
 	return RI_SUCCESS;
 }
 
@@ -1548,6 +1719,11 @@ int InitRITextureFaceView( struct RIDevice_s *dev, const struct RITextureDesc_s 
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_InitTextureView( dev, tex, (int)face, view );
+	}
+#endif
 	// Metal: the mtlc bindings do not expose per-slice texture views yet; cubemap face
 	// rendering is Vulkan-only for now (the capture gates on this).
 	(void)dev; (void)tex; (void)desc; (void)face;
@@ -1556,40 +1732,19 @@ int InitRITextureFaceView( struct RIDevice_s *dev, const struct RITextureDesc_s 
 
 void RIDeferFreeTexture( struct RIFree_s **freeList, struct RITexture_s *tex, struct RITextureView_s *view )
 {
-	struct RIFree_s entry = { 0 };
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		if( view && view->vk.image ) {
-			entry.type = RI_FREE_VK_IMAGEVIEW;
-			entry.vkImageView = view->vk.image;
+	// The view before the texture it was made from: RIDrainFreeList walks the list in order.
+	if( view ) {
+		if( IsRITextureViewValid( view ) ) {
+			const struct RIFree_s entry = { .type = RI_FREE_TEXTURE_VIEW, .view = *view };
 			arrpush( *freeList, entry );
 		}
-		// Image before its memory: FreeRIFree walks the list in order.
-		if( tex->vk.image ) {
-			entry.type = RI_FREE_VK_IMAGE;
-			entry.vkImage = tex->vk.image;
-			arrpush( *freeList, entry );
-		}
-		if( tex->vk.allocation ) {
-			entry.type = RI_FREE_VK_VMA_AllOC;
-			entry.vmaAlloc = tex->vk.allocation;
-			arrpush( *freeList, entry );
-		}
-	}
-#endif
-#if ( DEVICE_IMPL_MTL )
-	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		// The view aliases the texture (see FreeRITextureView), so there is exactly one reference to drop.
-		if( !mtlc_texture_is_nil( tex->mtl.texture ) ) {
-			entry.type = RI_FREE_MTL_TEXTURE;
-			entry.mtlTexture = tex->mtl.texture;
-			arrpush( *freeList, entry );
-		}
-	}
-#endif
-	memset( tex, 0, sizeof( *tex ) );
-	if( view )
 		memset( view, 0, sizeof( *view ) );
+	}
+	if( IsRITextureValid( tex ) ) {
+		const struct RIFree_s entry = { .type = RI_FREE_TEXTURE, .texture = *tex };
+		arrpush( *freeList, entry );
+	}
+	memset( tex, 0, sizeof( *tex ) );
 }
 
 
@@ -1616,6 +1771,11 @@ void InitRIPool( struct RIDevice_s *dev, struct RIPool_s *pool, struct RIQueue_s
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return; // every command list owns its allocator
+	}
+#endif
 	assert( false );
 }
 
@@ -1631,6 +1791,11 @@ void FreeRIPool( struct RIDevice_s *dev, struct RIPool_s *pool )
 #endif
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		return; // no pool object to destroy
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
 		return; // no pool object to destroy
 	}
 #endif
@@ -1664,6 +1829,11 @@ void InitRICmd( struct RIDevice_s *dev, struct RIPool_s *pool, struct RICmd_s *c
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_InitCmd( dev, cmd );
+	}
+#endif
 }
 
 void BeginRICmd( struct RIDevice_s *dev, struct RICmd_s *cmd )
@@ -1684,8 +1854,16 @@ void BeginRICmd( struct RIDevice_s *dev, struct RICmd_s *cmd )
 			// each time recording begins (there is no separate pool allocation as in InitRICmd for VK).
 			cmd->mtl.cmd = mtlc_command_queue_command_buffer( dev->mtl.queues[RI_QUEUE_GRAPHICS] );
 			cmd->mtl.encoder = mtlc_render_command_encoder_from_id( NULL );
+			cmd->mtl.tsBuffer = mtlc_counter_sample_buffer_from_id( NULL );
+			cmd->mtl.tsEncoderCount = NULL;
+			cmd->mtl.tsEncoderCap = 0;
 			return;
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_BeginCmd( dev, cmd );
 	}
 #endif
 }
@@ -1698,6 +1876,11 @@ void EndRICmd( struct RIDevice_s *dev, struct RICmd_s *cmd )
 			VK_WrapResult( vkEndCommandBuffer( cmd->vk.cmd ) );
 			return;
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_EndCmd( cmd );
 	}
 #endif
 }
@@ -1720,7 +1903,7 @@ void RICmdBarrier( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIB
 				vkMemory[i] = (VkMemoryBarrier2){
 					.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
 					.srcStageMask = RI_VK_BarrierStages( b->beforeStages, b->before ),
-					.srcAccessMask = RI_VK_ResourceStateToAccess( b->before ),
+					.srcAccessMask = RI_VK_BarrierSourceAccess( b->beforeStages, b->before ),
 					.dstStageMask = RI_VK_BarrierStages( b->afterStages, b->after ),
 					.dstAccessMask = RI_VK_ResourceStateToAccess( b->after ),
 				};
@@ -1731,7 +1914,7 @@ void RICmdBarrier( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIB
 				vkBuffer[i] = (VkBufferMemoryBarrier2){
 					.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
 					.srcStageMask = RI_VK_BarrierStages( b->beforeStages, b->before ),
-					.srcAccessMask = RI_VK_ResourceStateToAccess( b->before ),
+					.srcAccessMask = RI_VK_BarrierSourceAccess( b->beforeStages, b->before ),
 					.dstStageMask = RI_VK_BarrierStages( b->afterStages, b->after ),
 					.dstAccessMask = RI_VK_ResourceStateToAccess( b->after ),
 					.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -1747,11 +1930,11 @@ void RICmdBarrier( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIB
 				vkImage[i] = (VkImageMemoryBarrier2){
 					.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
 					.srcStageMask = RI_VK_BarrierStages( b->beforeStages, b->before ),
-					.srcAccessMask = RI_VK_ResourceStateToAccess( b->before ),
+					.srcAccessMask = RI_VK_BarrierSourceAccess( b->beforeStages, b->before ),
 					.dstStageMask = RI_VK_BarrierStages( b->afterStages, b->after ),
 					.dstAccessMask = RI_VK_ResourceStateToAccess( b->after ),
-					.oldLayout = RI_VK_ResourceStateToImageLayout( b->before ),
-					.newLayout = RI_VK_ResourceStateToImageLayout( b->after ),
+					.oldLayout = RI_VK_ResourceStateToImageAspectLayout( b->before, b->aspect ),
+					.newLayout = RI_VK_ResourceStateToImageAspectLayout( b->after, b->aspect ),
 					.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
 					.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
 					.image = b->texture->vk.image,
@@ -1785,6 +1968,11 @@ void RICmdBarrier( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIB
 		// can spell out its intent portably; on Metal that intent is already satisfied. This would need
 		// real work only if untracked heaps or cross-queue sharing were introduced.
 		(void)cmd;
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdBarrier( cmd, desc );
 	}
 #endif
 }
@@ -1847,12 +2035,23 @@ void RICmdBeginRendering( struct RIDevice_s *dev, struct RICmd_s *cmd, const str
 				if( desc->depth.clear )
 					mtlc_render_pass_depth_attachment_descriptor_set_clear_depth( depthAtt, 1.0 );
 			}
+			if( !mtlc_buffer_is_nil( dev->mtl.visibilityBuffer ) )
+				mtlc_render_pass_descriptor_set_visibility_result_buffer( rp, dev->mtl.visibilityBuffer );
+			if( !mtlc_counter_sample_buffer_is_nil( cmd->mtl.tsBuffer ) && *cmd->mtl.tsEncoderCount < cmd->mtl.tsEncoderCap ) {
+				const uint32_t encoder = ( *cmd->mtl.tsEncoderCount )++;
+				mtlc_render_pass_descriptor_set_timestamp_samples( rp, cmd->mtl.tsBuffer, encoder * 2, encoder * 2 + 1 );
+			}
 			cmd->mtl.encoder = mtlc_command_buffer_render_command_encoder( cmd->mtl.cmd, rp );
 			// A fresh encoder starts with no residency declared, so anything that cached "already resident"
 			// against the previous one has to miss. See RICmd_s.mtl.encoderEpoch.
 			static uint64_t s_encoderEpoch = 0;
 			cmd->mtl.encoderEpoch = ++s_encoderEpoch;
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdBeginRendering( cmd, desc ); // there is nothing to end
 	}
 #endif
 }
@@ -1868,6 +2067,172 @@ void RICmdEndRendering( struct RIDevice_s *dev, struct RICmd_s *cmd )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		mtlc_render_command_encoder_end_encoding( cmd->mtl.encoder );
 		cmd->mtl.encoder = mtlc_render_command_encoder_from_id( NULL );
+	}
+#endif
+}
+
+void RICmdAttachmentReuseBarrier( struct RIDevice_s *dev, struct RICmd_s *cmd )
+{
+	const struct RIMemoryBarrier_s barrier = {
+		.before = RI_RESOURCE_STATE_RENDER_TARGET | RI_RESOURCE_STATE_DEPTH_WRITE,
+		.after = RI_RESOURCE_STATE_RENDER_TARGET_READ | RI_RESOURCE_STATE_DEPTH_WRITE,
+	};
+	RICmdBarrier( dev, cmd, &( struct RIBarrierGroupDesc_s ){ .memoryBarriers = &barrier, .numMemoryBarriers = 1 } );
+}
+
+void RICmdSetViewport( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIViewport_s *viewport )
+{
+	(void)dev;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		const VkViewport vkViewport = RIToVKViewport( viewport );
+		vkCmdSetViewport( cmd->vk.cmd, 0, 1, &vkViewport );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		mtlc_render_command_encoder_set_viewport( cmd->mtl.encoder, RIToMTLViewport( viewport ) );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdSetViewport( cmd, viewport );
+	}
+#endif
+}
+
+void RICmdSetScissor( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIRect_s *scissor )
+{
+	(void)dev;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		const VkRect2D vkScissor = RIToVKRect2D( scissor );
+		vkCmdSetScissor( cmd->vk.cmd, 0, 1, &vkScissor );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		mtlc_render_command_encoder_set_scissor_rect( cmd->mtl.encoder, RIToMTLScissorRect( scissor ) );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdSetScissor( cmd, scissor );
+	}
+#endif
+}
+
+void RICmdBindVertexBuffer( struct RIDevice_s *dev, struct RICmd_s *cmd, uint32_t slot, const struct RIBuffer_s *buffer, uint64_t offset )
+{
+	(void)dev;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		vkCmdBindVertexBuffers( cmd->vk.cmd, slot, 1, &buffer->vk.buffer, &offset );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		mtlc_render_command_encoder_set_vertex_buffer( cmd->mtl.encoder, buffer->mtl.buffer, offset, RI_MTL_VERTEX_BUFFER_BASE + slot );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdBindVertexBuffer( cmd, slot, buffer, offset );
+	}
+#endif
+}
+
+void RICmdBindIndexBuffer( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIBuffer_s *buffer, uint64_t offset, enum RIIndexType_e indexType )
+{
+	(void)dev;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		vkCmdBindIndexBuffer( cmd->vk.cmd, buffer->vk.buffer, offset, ri_vk_RIIndexTypeToVK( indexType ) );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		cmd->mtl.indexBuffer = buffer->mtl.buffer;
+		cmd->mtl.indexOffset = offset;
+		cmd->mtl.indexType = (uint8_t)indexType;
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdBindIndexBuffer( cmd, buffer, offset, indexType );
+	}
+#endif
+}
+
+void RICmdBindPipeline( struct RIDevice_s *dev, struct RICmd_s *cmd, const struct RIPipeline_s *pipeline )
+{
+	(void)dev;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		vkCmdBindPipeline( cmd->vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->vk.handle );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		cmd->mtl.topology = pipeline->topology;
+		// A nil state means the program failed to build; skip the bind rather than assert so one bad
+		// shader does not take the frame down.
+		if( pipeline->mtl.state )
+			mtlc_render_command_encoder_set_render_pipeline_state( cmd->mtl.encoder, mtlc_render_pipeline_state_from_id( pipeline->mtl.state ) );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdBindPipeline( cmd, pipeline );
+	}
+#endif
+}
+
+void RICmdDraw( struct RIDevice_s *dev, struct RICmd_s *cmd, uint32_t vertexNum, uint32_t instanceNum, uint32_t baseVertex, uint32_t baseInstance )
+{
+	(void)dev;
+	// legal but pointless on Vulkan, a validation error on Metal
+	if( vertexNum == 0 )
+		return;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		vkCmdDraw( cmd->vk.cmd, vertexNum, Q_MAX( 1, instanceNum ), baseVertex, baseInstance );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		mtlc_render_command_encoder_draw_primitives( cmd->mtl.encoder, RITopologyToMTL( cmd->mtl.topology ), baseVertex, vertexNum, Q_MAX( 1, instanceNum ), baseInstance );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdDraw( cmd, vertexNum, Q_MAX( 1, instanceNum ), baseVertex, baseInstance );
+	}
+#endif
+}
+
+void RICmdDrawIndexed( struct RIDevice_s *dev, struct RICmd_s *cmd, uint32_t indexNum, uint32_t instanceNum, uint32_t baseIndex, int32_t baseVertex, uint32_t baseInstance )
+{
+	(void)dev;
+	if( indexNum == 0 )
+		return;
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		vkCmdDrawIndexed( cmd->vk.cmd, indexNum, Q_MAX( 1, instanceNum ), baseIndex, baseVertex, baseInstance );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		// drawIndexedPrimitives has no firstIndex parameter; fold baseIndex into the byte offset
+		const uint64_t indexSize = ( cmd->mtl.indexType == RI_INDEX_TYPE_16 ) ? 2 : 4;
+		mtlc_render_command_encoder_draw_indexed_primitives( cmd->mtl.encoder, RITopologyToMTL( cmd->mtl.topology ), indexNum, RIIndexTypeToMTL( cmd->mtl.indexType ),
+															 cmd->mtl.indexBuffer, cmd->mtl.indexOffset + (uint64_t)baseIndex * indexSize, Q_MAX( 1, instanceNum ),
+															 (mtlc_integer)baseVertex, baseInstance );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdDrawIndexed( cmd, indexNum, Q_MAX( 1, instanceNum ), baseIndex, baseVertex, baseInstance );
 	}
 #endif
 }
@@ -1896,6 +2261,11 @@ void RICmdCopyTextureToBuffer( struct RIDevice_s *dev, struct RICmd_s *cmd, cons
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_CmdCopyTextureToBuffer( cmd, desc );
+	}
+#endif
 }
 
 void FreeRICmd( struct RIDevice_s *dev, struct RICmd_s *cmd, struct RIPool_s *pool )
@@ -1911,6 +2281,11 @@ void FreeRICmd( struct RIDevice_s *dev, struct RICmd_s *cmd, struct RIPool_s *po
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_FreeCmd( cmd );
+	}
+#endif
 }
 
 void ShutdownRIRenderer( void )
@@ -1924,7 +2299,57 @@ void ShutdownRIRenderer( void )
 		volkFinalize();
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_ShutdownRenderer();
+	}
+#endif
 	memset( &g_renderer, 0, sizeof( g_renderer ) );
+}
+
+bool RIQueryMemoryStats( struct RIDevice_s *dev, struct RIMemoryStats_s *stats )
+{
+	memset( stats, 0, sizeof( *stats ) );
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		if( !dev->vk.vmaAllocator )
+			return false;
+		const VkPhysicalDeviceMemoryProperties *props = NULL;
+		vmaGetMemoryProperties( dev->vk.vmaAllocator, &props );
+		// VMA only re-reads the driver's budget when the frame index moves (or after many allocations)
+		vmaSetCurrentFrameIndex( dev->vk.vmaAllocator, ++dev->vk.memoryStatsQueries );
+		VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = { 0 };
+		vmaGetHeapBudgets( dev->vk.vmaAllocator, budgets );
+		for( uint32_t i = 0; i < props->memoryHeapCount; i++ ) {
+			if( props->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ) {
+				stats->localUsage += budgets[i].usage;
+				stats->localBudget += budgets[i].budget;
+			} else {
+				stats->nonLocalUsage += budgets[i].usage;
+				stats->nonLocalBudget += budgets[i].budget;
+			}
+			stats->allocatorBlockBytes += budgets[i].statistics.blockBytes;
+			stats->allocatorAllocationBytes += budgets[i].statistics.allocationBytes;
+		}
+		stats->estimated = !dev->vk.memoryBudget;
+		return true;
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		// Metal reports one figure for everything the device has allocated; there is no separate allocator.
+		stats->localUsage = mtlc_device_current_allocated_size( dev->mtl.device );
+		stats->localBudget = mtlc_device_recommended_max_working_set_size( dev->mtl.device );
+		stats->allocatorBlockBytes = stats->allocatorAllocationBytes = stats->localUsage;
+		return true;
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_QueryMemoryStats( dev, stats );
+	}
+#endif
+	return false;
 }
 
 void WaitRIQueueIdle( struct RIDevice_s *device, struct RIQueue_s *queue )
@@ -1932,6 +2357,21 @@ void WaitRIQueueIdle( struct RIDevice_s *device, struct RIQueue_s *queue )
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		VK_WrapResult( vkQueueWaitIdle( queue->vk.queue ) );
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		// Metal has no idle wait, but a queue finishes its command buffers in the order they were committed
+		void *pool = objc_autoreleasePoolPush();
+		struct mtlc_command_buffer last = mtlc_command_queue_command_buffer( queue->mtl.queue );
+		mtlc_command_buffer_commit( last );
+		mtlc_command_buffer_wait_until_completed( last );
+		objc_autoreleasePoolPop( pool );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_WaitQueueIdle( device, queue );
 	}
 #endif
 }
@@ -1965,6 +2405,20 @@ int FreeRIDevice( struct RIDevice_s *dev )
 
 		dev->vk.device = NULL;
 		dev->vk.vmaAllocator = NULL;
+	}
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		if( !mtlc_buffer_is_nil( dev->mtl.visibilityBuffer ) )
+			mtlc_buffer_release( dev->mtl.visibilityBuffer );
+		dev->mtl.visibilityBuffer = mtlc_buffer_from_id( NULL );
+		dev->mtl.visibilityUsed = 0;
+		arrfree( dev->mtl.accelStructures );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_FreeDevice( dev );
 	}
 #endif
 	return RI_SUCCESS;

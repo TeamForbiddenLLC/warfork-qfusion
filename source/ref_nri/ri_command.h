@@ -7,6 +7,8 @@
 
 #include "ri_prelude.h"
 #include "ri_resource.h" // RIResourceState_e / RIBarrierStages_e, RIBuffer_s / RITexture_s
+#include "ri_descriptor.h" // RISampler_s (RIFree_s)
+#include "ri_pipeline.h"   // RIPipeline_s (RIFree_s)
 
 enum RIQueueType_e {
 	RI_QUEUE_GRAPHICS,
@@ -15,43 +17,26 @@ enum RIQueueType_e {
 	RI_QUEUE_LEN
 };
 
+// What a deferred free destroys. Backend-neutral: the entry owns the RI object by value and FreeRIFree hands
+// it to the matching FreeRI* function, so only those know how each backend destroys it.
 enum RIFreeType_e {
-	RI_FREE_UNKNOWN = 0,
-	RI_FREE_VK_START = 0,
-	RI_FREE_VK_IMAGE,
-	RI_FREE_VK_IMAGEVIEW,
-	RI_FREE_VK_SAMPLER,
-	RI_FREE_VK_VMA_AllOC,
-	RI_FREE_VK_BUFFER,
-	RI_FREE_VK_BUFFER_VIEW,
-	RI_FREE_VK_PIPELINE,
-	RI_FREE_VK_END,
-
-	// Metal deferred-free kinds. A Metal free is just a release of the wrapped object; the type selects
-	// which union arm below carries the handle.
-	RI_FREE_MTL_START,
-	RI_FREE_MTL_TEXTURE,
-	RI_FREE_MTL_BUFFER,
-	RI_FREE_MTL_END,
+	RI_FREE_UNKNOWN = 0, // a zeroed entry; never valid to free
+	RI_FREE_BUFFER,
+	RI_FREE_TEXTURE,
+	RI_FREE_TEXTURE_VIEW,
+	RI_FREE_SAMPLER,
+	RI_FREE_PIPELINE,
 };
 
+// Queued with the RIDeferFree* functions (ri_renderer.h).
 struct RIFree_s {
-	uint8_t type; // enum r_frame_free_list_e
+	uint8_t type; // enum RIFreeType_e
 	union {
-#if ( DEVICE_IMPL_VULKAN )
-		VkCommandBuffer vkCmdBuffer;
-		VkImage vkImage;
-		VkImageView vkImageView;
-		VkBuffer vkBuffer;
-		VkSampler vkSampler;
-		VkBufferView vkBufferView;
-		VkPipeline vkPipeline;
-		struct VmaAllocation_T *vmaAlloc;
-#endif
-#if ( DEVICE_IMPL_MTL )
-		struct mtlc_buffer mtlBuffer;
-		struct mtlc_texture mtlTexture;
-#endif
+		struct RIBuffer_s buffer;
+		struct RITexture_s texture;
+		struct RITextureView_s view;
+		struct RISampler_s sampler;
+		struct RIPipeline_s pipeline;
 	};
 };
 
@@ -160,6 +145,11 @@ struct RIPool_s {
 			struct mtlc_command_queue queue;
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			uint32_t reserved; // every command list owns its allocator
+		} d3d12;
+#endif
 	};
 };
 
@@ -178,7 +168,23 @@ struct RICmd_s {
 			// encoder, so anything caching "already made resident" has to key on this rather than on the
 			// frame or the command buffer.
 			uint64_t encoderEpoch;
+			// Metal takes these as draw arguments rather than as bound state.
+			struct mtlc_buffer indexBuffer;
+			uint64_t indexOffset;
+			uint8_t indexType; // RIIndexType_e
+			uint8_t topology;  // RITopology_e, from the bound pipeline
+			// Set while a GPU profiler scope is recording: every encoder begun on this command buffer takes the
+			// next pair of samples. The counter is shared by all of the frame's command buffers.
+			struct mtlc_counter_sample_buffer tsBuffer;
+			uint32_t *tsEncoderCount;
+			uint32_t tsEncoderCap;
 		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			// Holds the list and everything bound on it. Behind a pointer because RICmd_s is copied by value.
+			struct RID3D12Cmd_s *cmd;
+		} d3d12;
 #endif
 	};
 };
@@ -197,14 +203,10 @@ struct RICommandRingElement_s {
 			VkFence fence;
 		} vk;
 #endif
-#if ( DEVICE_IMPL_MTL )
+#if ( DEVICE_IMPL_D3D12 )
 		struct {
-			// Pacing is done with the command buffer's completion status / a shared-event value rather
-			// than a fence+semaphore pair. `cmd` is the submitted buffer whose completion this element
-			// waits on; `submitValue` is its shared-event signal value.
-			struct mtlc_command_buffer cmd;
-			uint64_t submitValue;
-		} mtl;
+			uint32_t reserved; // paced by the frame timeline
+		} d3d12;
 #endif
 	};
 };
@@ -228,13 +230,10 @@ struct RICommandRingBuffer_s {
 			VkSemaphore semaphores[RI_COMMAND_RING_POOL_COUNT][RI_COMMAND_RING_CMD_PER_POOL];
 		} vk;
 #endif
-#if ( DEVICE_IMPL_MTL )
+#if ( DEVICE_IMPL_D3D12 )
 		struct {
-			// Metal paces on command-buffer completion + a single shared event instead of per-element
-			// fence/semaphore grids. sharedEvent is an MTLSharedEvent (metal-c binding added later).
-			void *sharedEvent;
-			uint64_t submitValues[RI_COMMAND_RING_POOL_COUNT][RI_COMMAND_RING_CMD_PER_POOL];
-		} mtl;
+			uint32_t reserved;
+		} d3d12;
 #endif
 	};
 };
@@ -255,6 +254,11 @@ struct RIQueue_s {
 			uint8_t queueType; // RIQueueType_e this slot fronts (Metal queues are not typed)
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RID3D12Queue_s *queue;
+		} d3d12;
+#endif
 	};
 };
 
@@ -268,8 +272,13 @@ struct RITimeline_s {
 #endif
 #if ( DEVICE_IMPL_MTL )
 		struct {
-			void *sharedEvent; // MTLSharedEvent; signaledValue mirrors the VK timeline (binding added later)
+			struct mtlc_shared_event event; // its signaledValue plays the VK timeline semaphore's counter
 		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct ID3D12Fence *fence;
+		} d3d12;
 #endif
 	};
 };

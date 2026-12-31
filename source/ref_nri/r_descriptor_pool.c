@@ -1,4 +1,5 @@
 #include "r_descriptor_pool.h"
+#include "ri_d3d12.h"
 #include "stb_ds.h"
 
 struct descriptor_set_slot_s *AllocDescriptorsetSlot( struct DescriptorSetAllocator *alloc )
@@ -172,6 +173,11 @@ void FreeDescriptorSetAlloc( struct RIDevice_s *device, struct DescriptorSetAllo
 #if ( DEVICE_IMPL_MTL )
 		if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 			mtlc_buffer_release( alloc->pools[i].mtl.buffer );
+		}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+			RI_D3D12_FreeDescriptors( device, alloc->pools[i].d3d12.allocation );
 		}
 #endif
 	}

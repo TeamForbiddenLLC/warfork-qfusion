@@ -6,7 +6,8 @@
 typedef enum {
 	VID_WINDOW_VULKAN,
 	VID_WINDOW_GL,
-	VID_WINDOW_METAL
+	VID_WINDOW_METAL,
+	VID_WINDOW_D3D12
 } window_display_driver_t;
 
 typedef enum {

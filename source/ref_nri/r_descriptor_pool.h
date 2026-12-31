@@ -46,6 +46,13 @@ struct descriptor_set_slot_s {
 			uint64_t residentEpoch;
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			uint32_t resourceOffset; // descriptors from the start of the shader visible heaps
+			uint32_t samplerOffset;  // a deduplicated table that slots may share
+			bool valid;
+		} d3d12;
+#endif
 	};
 };
 
@@ -62,6 +69,11 @@ struct descriptor_pool_alloc_slot_s {
 				// DESCRIPTOR_MAX_SIZE argument-buffer slots.
 				struct mtlc_buffer buffer;
 			} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+			struct {
+				uint64_t allocation; // block of the shader visible heap, carved into DESCRIPTOR_MAX_SIZE tables
+			} d3d12;
 #endif
 		};
 
