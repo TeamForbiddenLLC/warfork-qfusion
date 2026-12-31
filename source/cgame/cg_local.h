@@ -768,6 +768,8 @@ int CG_ParseValue( const char **s );
 
 void CG_DrawClock( int x, int y, int align, struct qfontface_s *font, vec4_t color );
 void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color );
+void CG_DrawFloatingPlayerNames( struct qfontface_s *font, vec4_t color );
+bool CG_GetPointedPlayerInfo( int *out_entnum, int *out_health, int *out_armor, float *out_alpha );
 void CG_DrawTeamMates( void );
 void CG_DrawHUDNumeric( int x, int y, int align, float *color, int charwidth, int charheight, int value );
 void CG_DrawTeamInfo( int x, int y, int align, struct qfontface_s *font, vec4_t color );
@@ -843,8 +845,21 @@ extern cvar_t *cg_touch_showMoveDir;
 extern cvar_t *cg_touch_zoomThres;
 extern cvar_t *cg_touch_zoomTime;
 
+typedef struct
+{
+	int type;
+	int age_ms;
+	char attacker[64];
+	int attacker_team;
+	char victim[64];
+	int victim_team;
+	int mod;
+} cg_hud_obituary_entry_t;
+
 void CG_SC_ResetObituaries( void );
 void CG_SC_Obituary( void );
+int CG_GetHudObituaries( cg_hud_obituary_entry_t *out_entries, int max_entries );
+void CG_GetHudStrafeState( float *out_diff_angle, float *out_opt_angle, float *out_move_angle, float *out_accel );
 void Cmd_CG_PrintHudHelp_f( void );
 void CG_ExecuteLayoutProgram( struct cg_layoutnode_s *rootnode, bool touch );
 void CG_GetHUDTouchButtons( unsigned int *buttons, int *upmove );
@@ -852,6 +867,10 @@ void CG_UpdateHUDPostDraw( void );
 void CG_UpdateHUDPostTouch( void );
 void CG_ShowWeaponCross( void );
 void CG_ClearHUDInputState( void );
+void CG_LoadLegacyStatusBarFile( const char *path );
+float CG_GetHudWeaponCrossAlpha( void );
+
+#include "hud/cg_hud_manager.h"
 
 //
 // cg_damage_indicator.c

@@ -21,15 +21,35 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // cg_scoreboard.c -- scoreboard layouts for gametypes
 
 #include "cg_local.h"
+#include "../hud/hud_coord.h"
+#include <cmath>
 
 #define SCB_BACKGROUND_ALPHA 0.25f
 
-#define SCB_TEAMNAME_PIXELWIDTH ( (int)( 260 * cg_scoreboardWidthScale->value ) * cgs.vidHeight / 600 )
-#define SCB_SMALLFIELD_PIXELWIDTH ( (int)( 40 * cg_scoreboardWidthScale->value ) * cgs.vidHeight / 600 )
-#define SCB_TINYFIELD_PIXELWIDTH ( (int)( 26 * cg_scoreboardWidthScale->value ) * cgs.vidHeight / 600 )
+static inline int SCB_TEAMNAME_PIXELWIDTH( float scb_unit_px )
+{
+	return (int)floorf( ( 260.0f * cg_scoreboardWidthScale->value * 0.6f ) * scb_unit_px + 0.5f );
+}
 
-#define SCB_SCORENUMBER_SIZE ( 48 * cgs.vidHeight / 600 )
-#define SCB_CENTERMARGIN ( 16 * cgs.vidHeight / 600 )
+static inline int SCB_SMALLFIELD_PIXELWIDTH( float scb_unit_px )
+{
+	return (int)floorf( ( 40.0f * cg_scoreboardWidthScale->value * 0.6f ) * scb_unit_px + 0.5f );
+}
+
+static inline int SCB_TINYFIELD_PIXELWIDTH( float scb_unit_px )
+{
+	return (int)floorf( ( 26.0f * cg_scoreboardWidthScale->value * 0.6f ) * scb_unit_px + 0.5f );
+}
+
+static inline int SCB_SCORENUMBER_SIZE( float scb_unit_px )
+{
+	return max( 1, (int)floorf( ( 48.0f * 0.6f ) * scb_unit_px + 0.5f ) );
+}
+
+static inline int SCB_CENTERMARGIN( float scb_unit_px )
+{
+	return (int)floorf( ( 16.0f * 0.6f ) * scb_unit_px + 0.5f );
+}
 
 void CG_DrawHUDNumeric( int x, int y, int align, float *color, int charwidth, int charheight, int value );
 
@@ -118,9 +138,39 @@ static void SCB_ParsePlayerStats( const char **s )
 }
 
 /*
+* SCB_CountPlayerStatsLines
+*/
+static int SCB_CountPlayerStatsLines( void )
+{
+	int i, j, num_weapons, done, lines;
+
+	if( !cg_scoreboardStats->integer )
+		return 0;
+
+	num_weapons = WEAP_TOTAL - WEAP_GUNBLADE;
+	lines = 0;
+	for( i = 0; i < num_weapons; )
+	{
+		for( j = 0, done = 0; done < 2 && i + j < num_weapons; j++ )
+		{
+			if( scb_player_stats[2*( i+j )] == -1 && scb_player_stats[2*( i+j )+1] == -1 )
+				continue;
+			done++;
+		}
+
+		if( done > 0 )
+			lines++;
+
+		i += j;
+	}
+
+	return lines;
+}
+
+/*
 * SCB_DrawPlayerStats
 */
-static int SCB_DrawPlayerStats( int x, int y, struct qfontface_s *font )
+static int SCB_DrawPlayerStats( int x, int y, struct qfontface_s *font, float scb_unit_px )
 {
 	int xoffset, yoffset, lines;
 	int i, j, num_weapons, weap, xpos, width, done;
@@ -135,7 +185,7 @@ static int SCB_DrawPlayerStats( int x, int y, struct qfontface_s *font )
 	// total number of weapon
 	num_weapons = WEAP_TOTAL-WEAP_GUNBLADE;
 
-	width = ( SCB_TINYFIELD_PIXELWIDTH + 2 * SCB_SMALLFIELD_PIXELWIDTH ) * 2 + SCB_SMALLFIELD_PIXELWIDTH;
+	width = ( SCB_TINYFIELD_PIXELWIDTH( scb_unit_px ) + 2 * SCB_SMALLFIELD_PIXELWIDTH( scb_unit_px ) ) * 2 + SCB_SMALLFIELD_PIXELWIDTH( scb_unit_px );
 
 	xpos = -width / 2;
 
@@ -163,10 +213,10 @@ static int SCB_DrawPlayerStats( int x, int y, struct qfontface_s *font )
 
 			// short name
 			Q_snprintfz( string, sizeof( string ), "%s%2s", it->color, it->shortname );
-			trap_SCR_DrawStringWidth( x + xoffset, y + yoffset, ALIGN_LEFT_TOP, string, SCB_TINYFIELD_PIXELWIDTH, font, colorWhite );
+			trap_SCR_DrawStringWidth( x + xoffset, y + yoffset, ALIGN_LEFT_TOP, string, SCB_TINYFIELD_PIXELWIDTH( scb_unit_px ), font, colorWhite );
 
 			Q_snprintfz( string, sizeof( string ), "%2d%c", scb_player_stats[2*( i+j )+1], '%' );
-			trap_SCR_DrawStringWidth( x + xoffset + 2 * SCB_TINYFIELD_PIXELWIDTH, y + yoffset, ALIGN_CENTER_TOP, string, 2*SCB_SMALLFIELD_PIXELWIDTH, font, colorWhite );
+			trap_SCR_DrawStringWidth( x + xoffset + 2 * SCB_TINYFIELD_PIXELWIDTH( scb_unit_px ), y + yoffset, ALIGN_CENTER_TOP, string, 2*SCB_SMALLFIELD_PIXELWIDTH( scb_unit_px ), font, colorWhite );
 
 			// separator
 			xoffset = 0;
@@ -195,7 +245,7 @@ static int SCB_DrawPlayerStats( int x, int y, struct qfontface_s *font )
 		yoffset += trap_SCR_FontHeight( font );
 
 		// box
-		RF_DrawStretchPic( x + xoffset - SCB_TINYFIELD_PIXELWIDTH/2, y + yoffset, width + SCB_TINYFIELD_PIXELWIDTH,
+		RF_DrawStretchPic( x + xoffset - SCB_TINYFIELD_PIXELWIDTH( scb_unit_px )/2, y + yoffset, width + SCB_TINYFIELD_PIXELWIDTH( scb_unit_px ),
 			lines * trap_SCR_FontHeight( font ), 0, 0, 1, 1, color, cgs.shaderWhite );
 
 		return ( trap_SCR_FontHeight( font ) * ( 2+lines ) );
@@ -251,7 +301,7 @@ static int SCR_DrawChallengers( const char **ptrptr, int x, int y, int panelWidt
 
 	// draw title
 	yoffset = height;
-	if( pass ) {
+	if( pass > 0 ) {
 		trap_SCR_DrawString( x + xoffset, y + yoffset, ALIGN_CENTER_TOP,
 			CG_TranslateString( "Challengers" ), font, colorCyan );
 	}
@@ -281,7 +331,7 @@ static int SCR_DrawChallengers( const char **ptrptr, int x, int y, int panelWidt
 		else
 			Q_snprintfz( string, sizeof( string ), "%s%s %i", cgs.clientInfo[playerNum].name, S_COLOR_WHITE, ping );
 
-		if( pass ) {
+		if( pass > 0 ) {
 			trap_SCR_DrawString( x + xoffset, y + yoffset, ALIGN_CENTER_TOP, string, font, colorWhite );
 		}
 		yoffset += height;
@@ -294,19 +344,20 @@ static int SCR_DrawChallengers( const char **ptrptr, int x, int y, int panelWidt
 /*
 * SCR_DrawSpectators
 */
-static int SCR_DrawSpectators( const char **ptrptr, int x, int y, int panelWidth, struct qfontface_s *font, bool havePing, const char *title, vec4_t titleColor, int pass )
+static int SCR_DrawSpectators( const char **ptrptr, int x, int y, int panelWidth, struct qfontface_s *font, bool havePing, const char *title, vec4_t titleColor, int pass, const hud_viewport_t *vp )
 {
 	const char *token;
 	char string[MAX_STRING_CHARS];
 	int yoffset = 0, xoffset = 0;
 	int playerNum, ping;
 	int aligns[3], offsets[3];
-	int colwidth, fullwidth, count = 0, height;
+	int colwidth, fullwidth, maxfullwidth, count = 0, height;
 	bool titleDrawn = false;
 
-	fullwidth = panelWidth * 1.5;
-	if( fullwidth > cgs.vidWidth * 0.7 )
-		fullwidth = cgs.vidWidth * 0.7;
+	fullwidth = (int)( panelWidth * 1.5f );
+	maxfullwidth = (int)( min( vp->safe_w, (float)cgs.vidWidth ) * 0.7f );
+	if( fullwidth > maxfullwidth )
+		fullwidth = maxfullwidth;
 	colwidth = fullwidth / 3;
 
 	aligns[0] = ALIGN_CENTER_TOP;
@@ -357,7 +408,7 @@ static int SCR_DrawSpectators( const char **ptrptr, int x, int y, int panelWidth
 		if( !titleDrawn )
 		{
 			titleDrawn = true;
-			if( pass ) {
+			if( pass > 0 ) {
 				trap_SCR_DrawString( x, y + yoffset, ALIGN_CENTER_TOP,
 					CG_TranslateString( title ), font, titleColor );
 			}
@@ -366,7 +417,7 @@ static int SCR_DrawSpectators( const char **ptrptr, int x, int y, int panelWidth
 
 		xoffset = offsets[count] + CG_HorizontalAlignForWidth( 0, aligns[count], trap_SCR_strWidth( string, font, 0 ) );
 
-		if ( pass ) {
+		if ( pass > 0 ) {
 			// fixme: the boxes aren't actually correctly aligned
 			trap_SCR_DrawClampString( x + xoffset, y + yoffset, string, x + xoffset, y + yoffset, x + xoffset + colwidth, y + yoffset + height, font, colorWhite );
 		}
@@ -400,7 +451,7 @@ static void SCR_IgnoreSpectators( const char **ptrptr, bool havePing )
 /*
 * SCR_GetNextColumnLayout
 */
-static const char *SCR_GetNextColumnLayout( const char **ptrlay, const char **ptrtitle, char *type, int *width, struct qfontface_s *font )
+static const char *SCR_GetNextColumnLayout( const char **ptrlay, const char **ptrtitle, char *type, int *width, struct qfontface_s *font, float scb_unit_px )
 {
 	static const char *empty = "";
 	const char *token;
@@ -435,7 +486,7 @@ static const char *SCR_GetNextColumnLayout( const char **ptrlay, const char **pt
 		}
 		*width = (int)( atof( token ) * widthScale );
 		if( relative )
-			*width = *width * cgs.vidHeight / 600;
+			*width = (int)floorf( ( (float)( *width ) * 0.6f ) * scb_unit_px + 0.5f );
 
 		if( *width < 0 )
 			*width = 0;
@@ -478,7 +529,7 @@ static bool SCR_SkipColumn( char type )
 /*
 * SCR_DrawTeamTab
 */
-static int SCR_DrawTeamTab( const char **ptrptr, int *curteam, int x, int y, int panelWidth, struct qfontface_s *font, struct qfontface_s *titleFont, int pass )
+static int SCR_DrawTeamTab( const char **ptrptr, int *curteam, int x, int y, int panelWidth, struct qfontface_s *font, struct qfontface_s *titleFont, int pass, const hud_viewport_t *vp, float scb_unit_px )
 {
 	const char *token;
 	const char *layout, *titles;
@@ -515,39 +566,47 @@ static int SCR_DrawTeamTab( const char **ptrptr, int *curteam, int x, int y, int
 
 	if( GS_TeamBasedGametype() ) // we only draw the team tabs in team based gametypes
 	{
+		int margin = SCB_CENTERMARGIN( scb_unit_px );
+		int scoreSize = SCB_SCORENUMBER_SIZE( scb_unit_px );
+		int tinyWidth = SCB_TINYFIELD_PIXELWIDTH( scb_unit_px );
+		int teamNameWidth = SCB_TEAMNAME_PIXELWIDTH( scb_unit_px );
+		int safeHalfWidth = (int)( min( vp->safe_w, (float)cgs.vidWidth ) * 0.5f ) - margin;
+
 		dir = ( team == TEAM_ALPHA ) ? -1 : 1;
 		align = ( team == TEAM_ALPHA ) ? ALIGN_RIGHT_TOP : ALIGN_LEFT_TOP;
 
 		// draw the tab
 
-		xoffset = ( SCB_CENTERMARGIN * dir );
+		xoffset = ( margin * dir );
 
-		width = ( cgs.vidWidth * 0.5 ) - SCB_CENTERMARGIN;
+		width = max( safeHalfWidth, panelWidth );
+		if( width < 0 )
+			width = 0;
 		height = trap_SCR_FontHeight( titleFont ) + 2;
 
-		if( !pass ) {
-			CG_DrawAlignPic( x + xoffset, y + yoffset + SCB_SCORENUMBER_SIZE - height,
+		if( pass == 0 ) {
+			CG_DrawAlignPic( x + xoffset, y + yoffset + scoreSize - height,
 				width, height, align, teamcolor, cgs.shaderWhite );
 		}
 
-		if( pass ) {
-			xoffset += ( ( 16 * cgs.vidHeight / 600 ) * dir );
+		if( pass > 0 ) {
+			xoffset += ( margin * dir );
 
 			CG_DrawHUDNumeric( x + xoffset, y + yoffset, align, colorWhite,
-				SCB_SCORENUMBER_SIZE, SCB_SCORENUMBER_SIZE, team_score );
+				scoreSize, scoreSize, team_score );
 
-			xoffset += ( ( SCB_SCORENUMBER_SIZE * strlen(va("%i", team_score)) + ( 16 * cgs.vidHeight / 600 ) ) * dir );
-			trap_SCR_DrawStringWidth( x + xoffset + ( ( SCB_TINYFIELD_PIXELWIDTH + ( 16 * cgs.vidHeight / 600 ) ) * dir ),
-				y + yoffset + SCB_SCORENUMBER_SIZE - (trap_SCR_FontHeight( titleFont ) + 1),
-				align, GS_TeamName( team ), SCB_TEAMNAME_PIXELWIDTH, titleFont, colorWhite );
+			xoffset += ( ( scoreSize * (int)strlen( va( "%i", team_score ) ) + margin ) * dir );
+			trap_SCR_DrawStringWidth( x + xoffset + ( ( tinyWidth + margin ) * dir ),
+				y + yoffset + scoreSize - ( trap_SCR_FontHeight( titleFont ) + 1 ),
+				align, GS_TeamName( team ), teamNameWidth, titleFont, colorWhite );
 
 			CG_PingColor( team_ping, pingcolor );
 			trap_SCR_DrawStringWidth( x + xoffset,
-				y + yoffset + SCB_SCORENUMBER_SIZE - (trap_SCR_FontHeight( font ) + 1),
-				align, va( "%i", team_ping ), SCB_TINYFIELD_PIXELWIDTH, font, pingcolor );
+				y + yoffset + scoreSize - ( trap_SCR_FontHeight( font ) + 1 ),
+				align, va( "%i", team_ping ), tinyWidth, font, pingcolor );
 		}
 
-		yoffset += SCB_SCORENUMBER_SIZE;
+		yoffset += scoreSize;
 	}
 	else
 	{
@@ -563,9 +622,9 @@ static int SCR_DrawTeamTab( const char **ptrptr, int *curteam, int x, int y, int
 
 	// start from the center again
 	xoffset = CG_HorizontalAlignForWidth( 0, align, panelWidth );
-	xoffset += ( SCB_CENTERMARGIN * dir );
+	xoffset += ( SCB_CENTERMARGIN( scb_unit_px ) * dir );
 
-	while( ( token = SCR_GetNextColumnLayout( &layout, &titles, &type, &width, font ) ) != NULL )
+	while( ( token = SCR_GetNextColumnLayout( &layout, &titles, &type, &width, font, scb_unit_px ) ) != NULL )
 	{
 		if( SCR_SkipColumn( type ) )
 			continue;
@@ -579,7 +638,7 @@ static int SCR_DrawTeamTab( const char **ptrptr, int *curteam, int x, int y, int
 
 		if( width )
 		{
-			if( pass ) {
+			if( pass > 0 ) {
 				trap_SCR_DrawClampString( x + xoffset, y + yoffset, CG_TranslateString( token ),
 					x + xoffset, y + yoffset, x + xoffset + width, y + yoffset + height, font, colorWhite );
 			}
@@ -657,7 +716,7 @@ static void SCR_AddPlayerIcon( struct shader_s *image, int x, int y, float alpha
 /*
 * SCR_DrawPlayerTab
 */
-static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int panelWidth, struct qfontface_s *font, int pass, bool last )
+static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int panelWidth, struct qfontface_s *font, int pass, bool last, float scb_unit_px )
 {
 	int dir, align, i, columncount;
 	char type, string[MAX_STRING_CHARS];
@@ -692,7 +751,7 @@ static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int p
 
 	// start from the center again
 	xoffset = CG_HorizontalAlignForWidth( 0, align, panelWidth );
-	xoffset += ( SCB_CENTERMARGIN * dir );
+	xoffset += ( SCB_CENTERMARGIN( scb_unit_px ) * dir );
 	int xstart = x + xoffset;
 
 	// draw the background
@@ -703,7 +762,7 @@ static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int p
 	// draw the player tab column titles
 	layout = cgs.configStrings[CS_SCB_PLAYERTAB_LAYOUT];
 
-	while( SCR_GetNextColumnLayout( &layout, NULL, &type, &width, font ) != NULL )
+	while( SCR_GetNextColumnLayout( &layout, NULL, &type, &width, font, scb_unit_px ) != NULL )
 	{
 		// grab the actual scoreboard data
 		if( !SCR_ParseToken( ptrptr, &token ) )
@@ -800,15 +859,17 @@ static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int p
 				icon = CG_MediaShader( cgs.media.shaderVSayIcon[VSAY_YES] );
 			break;
 		case 'a': // is a steam avatar
-				int i = atoi( token );
-				if( i < 0 ) // negative numbers toggle transparency on
+			{
+				int avatar_idx = atoi( token );
+				if( avatar_idx < 0 ) // negative numbers toggle transparency on
 				{
 					trans = true;
-					i = -1 - i;
+					avatar_idx = -1 - avatar_idx;
 				}
-				if (i >= 0 && i < gs.maxclients && cgs.clientInfo[i].steamid)
-					avatar = cgs.clientInfo[i].avatar;
+				if (avatar_idx >= 0 && avatar_idx < gs.maxclients && cgs.clientInfo[avatar_idx].steamid)
+					avatar = cgs.clientInfo[avatar_idx].avatar;
 				width = avatarsize;
+			}
 			break;
 		}
 
@@ -826,7 +887,7 @@ static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int p
 		if( trans )
 			color[3] = 0.3;
 
-		if( !pass ) {
+		if( pass == 0 ) {
 			RF_DrawStretchPic( x + xoffset, y + yoffset, width, height, 0, 0, 1, 1, teamcolor, cgs.shaderWhite );
 
 			if( icon )
@@ -843,7 +904,7 @@ static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int p
 		}
 
 		// draw the column value
-		if( pass && string[0] )
+		if( pass > 0 && string[0] )
 		{
 			// offset text by 2px so it isn't up against the cell wall
 			trap_SCR_DrawClampString( x + 2 + xoffset, y + yoffset + textoffset, string,
@@ -857,7 +918,7 @@ static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int p
 	}
 
 	int gap = trap_SCR_FontHeight(font) / 4;
-	if (pass && !last){
+	if (pass > 0 && !last){
 		// draw scoreboard separator
 
 		if( ( team == TEAM_ALPHA ) || ( team == TEAM_BETA ) )
@@ -875,23 +936,149 @@ static int SCR_DrawPlayerTab( const char **ptrptr, int team, int x, int y, int p
 /*
 * CG_ScoreboardFont
 */
-struct qfontface_s *CG_ScoreboardFont( cvar_t *familyCvar, cvar_t *sizeCvar )
+struct qfontface_s *CG_ScoreboardFont( cvar_t *familyCvar, cvar_t *sizeCvar, const hud_viewport_t *vp = NULL, float fit_scale = 1.0f )
 {
-	struct qfontface_s *font;
+	struct scb_font_scale_entry_t
+	{
+		int vid_h;
+		float fit_scale;
+		int size;
+		char family[MAX_QPATH];
+		struct qfontface_s *sentinel;
+		struct qfontface_s *font;
+	};
+	struct scb_font_slot_t
+	{
+		cvar_t *familyCvar;
+		cvar_t *sizeCvar;
+		scb_font_scale_entry_t base_entry;
+		scb_font_scale_entry_t fitted_entries[4];
+		unsigned next_fitted_evict;
+	};
+	static scb_font_slot_t slots[3];
+	static unsigned next_evict = 0;
 
-	font = trap_SCR_RegisterFont( familyCvar->string, QFONT_STYLE_NONE, ceilf( sizeCvar->integer * ( (float)cgs.vidHeight / 600.0f ) ) );
+	hud_viewport_t local_vp;
+	if( !vp )
+	{
+		local_vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight, 1.0f, 16.0f / 9.0f, 6.0f );
+		vp = &local_vp;
+	}
+	if( !( fit_scale > 0.0f ) )
+		fit_scale = 1.0f;
+
+	scb_font_slot_t *slot = NULL;
+	for( int i = 0; i < 3; i++ )
+	{
+		if( slots[i].familyCvar == familyCvar && slots[i].sizeCvar == sizeCvar )
+		{
+			slot = &slots[i];
+			break;
+		}
+	}
+	if( !slot )
+	{
+		for( int i = 0; i < 3; i++ )
+		{
+			if( !slots[i].familyCvar )
+			{
+				slot = &slots[i];
+				break;
+			}
+		}
+		if( !slot )
+		{
+			slot = &slots[next_evict % 3];
+			next_evict++;
+		}
+		memset( slot, 0, sizeof( *slot ) );
+		slot->familyCvar = familyCvar;
+		slot->sizeCvar = sizeCvar;
+	}
+
+	auto entryMatches = [&]( const scb_font_scale_entry_t &e ) -> bool {
+		return e.vid_h == cgs.vidHeight &&
+			fabsf( fit_scale - e.fit_scale ) <= 1e-4f &&
+			sizeCvar->integer == e.size &&
+			strcmp( familyCvar->string, e.family ) == 0 &&
+			e.font != NULL &&
+			e.sentinel == cgs.fontSystemSmall;
+	};
+
+	bool is_base = ( fabsf( fit_scale - 1.0f ) <= 1e-4f );
+	scb_font_scale_entry_t *entry_ptr = NULL;
+	if( is_base )
+	{
+		if( entryMatches( slot->base_entry ) )
+			return slot->base_entry.font;
+		entry_ptr = &slot->base_entry;
+	}
+	else
+	{
+		for( int i = 0; i < 4; i++ )
+		{
+			if( entryMatches( slot->fitted_entries[i] ) )
+				return slot->fitted_entries[i].font;
+		}
+		for( int i = 0; i < 4; i++ )
+		{
+			const scb_font_scale_entry_t &e = slot->fitted_entries[i];
+			if( e.font == NULL || e.sentinel != cgs.fontSystemSmall )
+			{
+				entry_ptr = &slot->fitted_entries[i];
+				break;
+			}
+		}
+		if( !entry_ptr )
+		{
+			entry_ptr = &slot->fitted_entries[slot->next_fitted_evict % 4];
+			slot->next_fitted_evict++;
+		}
+	}
+
+	scb_font_scale_entry_t &entry = *entry_ptr;
+
+	struct qfontface_s *font = trap_SCR_RegisterFont( familyCvar->string, QFONT_STYLE_NONE,
+		HudScaleFontPx( vp, (float)sizeCvar->integer * 0.6f * fit_scale ) );
 	if( !font )
 	{
 		CG_Printf( "%sWarning: Invalid font in '%s'. Resetting to default\n", familyCvar->name, S_COLOR_YELLOW );
 		trap_Cvar_Set( familyCvar->name, familyCvar->dvalue );
 		trap_Cvar_Set( sizeCvar->name, sizeCvar->dvalue );
-		font = trap_SCR_RegisterFont( familyCvar->string, QFONT_STYLE_NONE, sizeCvar->integer );
+		font = trap_SCR_RegisterFont( familyCvar->string, QFONT_STYLE_NONE,
+			HudScaleFontPx( vp, (float)sizeCvar->integer * 0.6f * fit_scale ) );
 
 		if( !font )
 			font = sizeCvar->integer > DEFAULT_SCOREBOARD_FONT_SIZE ? cgs.fontSystemBig : cgs.fontSystemSmall;
 	}
 
+	entry.vid_h = cgs.vidHeight;
+	entry.fit_scale = fit_scale;
+	entry.size = sizeCvar->integer;
+	Q_strncpyz( entry.family, familyCvar->string, sizeof( entry.family ) );
+	entry.sentinel = cgs.fontSystemSmall;
+	entry.font = font;
+
 	return font;
+}
+
+/*
+* SCB_ComputePanelWidth
+*/
+static int SCB_ComputePanelWidth( struct qfontface_s *font, float scb_unit_px )
+{
+	const char *layout = cgs.configStrings[CS_SCB_PLAYERTAB_LAYOUT];
+	char type;
+	int width;
+	int panelWidth = 0;
+
+	while( SCR_GetNextColumnLayout( &layout, NULL, &type, &width, font, scb_unit_px ) != NULL )
+	{
+		if( !SCR_SkipColumn( type ) )
+			panelWidth += width;
+	}
+
+	return panelWidth;
 }
 
 /*
@@ -900,15 +1087,15 @@ struct qfontface_s *CG_ScoreboardFont( cvar_t *familyCvar, cvar_t *sizeCvar )
 void CG_DrawScoreboard( void )
 {
 	int pass;
-	const char *ptr, *token, *layout, *mapname, *mapmessage, *mapstr;
-	char title[MAX_CONFIGSTRING_CHARS], type;
+	const char *ptr, *token, *mapname, *mapmessage, *mapstr;
+	char title[MAX_CONFIGSTRING_CHARS];
 	int team = TEAM_PLAYERS;
 	int xpos;
 	int ypos, yoffset, maxyoffset;
 	struct qfontface_s *font;
 	struct qfontface_s *monofont;
 	struct qfontface_s *titlefont;
-	int width, panelWidth;
+	int panelWidth;
 	vec4_t whiteTransparent = { 1.0f, 1.0f, 1.0f, 0.5f };
 
 	// no layout defined
@@ -918,12 +1105,117 @@ void CG_DrawScoreboard( void )
 	if( scoreboardString[0] != '&' ) // nothing to draw
 		return;
 
-	font = CG_ScoreboardFont( cg_scoreboardFontFamily, cg_scoreboardFontSize );
-	monofont = CG_ScoreboardFont( cg_scoreboardMonoFontFamily, cg_scoreboardFontSize );
-	titlefont = CG_ScoreboardFont( cg_scoreboardTitleFontFamily, cg_scoreboardTitleFontSize );
+	hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight, 1.0f, 16.0f / 9.0f, 6.0f );
+	float fit_scale = 1.0f;
+	float scb_unit_px = vp.unit_px * fit_scale;
 
-	xpos = (int)( cgs.vidWidth * 0.5 );
-	ypos = (int)( cgs.vidHeight * 0.2 ) - 24 * cgs.vidHeight / 600;
+	font = CG_ScoreboardFont( cg_scoreboardFontFamily, cg_scoreboardFontSize, &vp, fit_scale );
+	monofont = CG_ScoreboardFont( cg_scoreboardMonoFontFamily, cg_scoreboardFontSize, &vp, fit_scale );
+	titlefont = CG_ScoreboardFont( cg_scoreboardTitleFontFamily, cg_scoreboardTitleFontSize, &vp, fit_scale );
+
+	// compute unscaled panel width and fit horizontally for narrow/4:3 displays
+	panelWidth = SCB_ComputePanelWidth( font, scb_unit_px );
+	{
+		int base_margin = SCB_CENTERMARGIN( vp.unit_px );
+		float total_needed_width = GS_TeamBasedGametype() ? 2.0f * (float)( panelWidth + base_margin ) : (float)panelWidth;
+		float max_allowed_width = min( vp.safe_w * 0.92f, (float)cgs.vidWidth * 0.92f );
+		float fit_x = ( max_allowed_width > 0.0f && total_needed_width > 0.0f )
+			? min( 1.0f, max_allowed_width / total_needed_width )
+			: 1.0f;
+
+		fit_scale = fit_x;
+		scb_unit_px = vp.unit_px * fit_scale;
+		if( fit_scale < 1.0f )
+		{
+			font = CG_ScoreboardFont( cg_scoreboardFontFamily, cg_scoreboardFontSize, &vp, fit_scale );
+			monofont = CG_ScoreboardFont( cg_scoreboardMonoFontFamily, cg_scoreboardFontSize, &vp, fit_scale );
+			titlefont = CG_ScoreboardFont( cg_scoreboardTitleFontFamily, cg_scoreboardTitleFontSize, &vp, fit_scale );
+			panelWidth = SCB_ComputePanelWidth( font, scb_unit_px );
+		}
+	}
+
+	xpos = (int)( cgs.vidWidth * 0.5f );
+	ypos = (int)( cgs.vidHeight * 0.2f ) - (int)floorf( ( 24.0f * 0.6f ) * scb_unit_px + 0.5f );
+
+	// measure-only pass (pass == -1) for vertical fit scaling
+	{
+		int header_h = trap_SCR_FontHeight( titlefont ) + 2 * trap_SCR_FontHeight( font );
+		int measure_team = TEAM_PLAYERS;
+		int measure_pass = -1;
+		yoffset = 0;
+		maxyoffset = 0;
+		scr_numplayericons = 0;
+		ptr = scoreboardString;
+		while( ptr )
+		{
+			token = COM_ParseExt( &ptr, true );
+
+			if( token[0] != '&' )
+				break;
+
+			if( !Q_stricmp( token, "&t" ) ) // team tab
+			{
+				yoffset = 0;
+				yoffset += SCR_DrawTeamTab( &ptr, &measure_team, xpos, ypos + yoffset, panelWidth, font, titlefont, measure_pass, &vp, scb_unit_px );
+			}
+			else if( !Q_stricmp( token, "&p" ) ) // player tab
+			{
+				yoffset += SCR_DrawPlayerTab( &ptr, measure_team, xpos, ypos + yoffset, panelWidth, font, measure_pass, false, scb_unit_px );
+			}
+			else if( !Q_stricmp( token, "&w" ) ) // list of challengers
+			{
+				if( yoffset < maxyoffset )
+					yoffset = maxyoffset;
+
+				maxyoffset += SCR_DrawChallengers( &ptr, xpos, ypos + yoffset, panelWidth, font, measure_pass );
+			}
+			else if( !Q_stricmp( token, "&s" ) ) // list of spectators
+			{
+				if( yoffset < maxyoffset )
+					yoffset = maxyoffset;
+
+				maxyoffset += SCR_DrawSpectators( &ptr, xpos, ypos + yoffset, panelWidth, font, true, "Spectators", colorYellow, measure_pass, &vp );
+			}
+			else if( !Q_stricmp( token, "&y" ) ) // list of chasers
+			{
+				if( yoffset < maxyoffset )
+					yoffset = maxyoffset;
+
+				if( cg_showChasers->integer )
+					maxyoffset += SCR_DrawSpectators( &ptr, xpos, ypos + yoffset, panelWidth, font, false, "Chasers", colorOrange, measure_pass, &vp );
+				else
+					SCR_IgnoreSpectators( &ptr, false );
+			}
+
+			if( yoffset > maxyoffset )
+				maxyoffset = yoffset;
+		}
+
+		int body_h = maxyoffset;
+		int stats_lines = SCB_CountPlayerStatsLines();
+		int stats_h = ( stats_lines > 0 ) ? ( trap_SCR_FontHeight( font ) + ( 2 + stats_lines ) * trap_SCR_FontHeight( monofont ) ) : 0;
+		int total_needed_h = header_h + body_h + stats_h;
+		int min_ypos = (int)floorf( vp.safe_y + 8.0f * vp.unit_px + 0.5f );
+		float max_bottom = vp.safe_y + vp.safe_h;
+
+		if( (float)( ypos + total_needed_h ) > max_bottom )
+		{
+			ypos = max( min_ypos, (int)floorf( max_bottom - (float)total_needed_h ) );
+		}
+
+		if( total_needed_h > 0 && ( max_bottom - (float)min_ypos ) > 0.0f && (float)total_needed_h > ( max_bottom - (float)min_ypos ) )
+		{
+			float fit_y = min( 1.0f, ( max_bottom - (float)min_ypos ) / (float)total_needed_h );
+			fit_scale *= fit_y;
+			scb_unit_px = vp.unit_px * fit_scale;
+
+			font = CG_ScoreboardFont( cg_scoreboardFontFamily, cg_scoreboardFontSize, &vp, fit_scale );
+			monofont = CG_ScoreboardFont( cg_scoreboardMonoFontFamily, cg_scoreboardFontSize, &vp, fit_scale );
+			titlefont = CG_ScoreboardFont( cg_scoreboardTitleFontFamily, cg_scoreboardTitleFontSize, &vp, fit_scale );
+			panelWidth = SCB_ComputePanelWidth( font, scb_unit_px );
+			ypos = min_ypos;
+		}
+	}
 
 	// draw title
 	Q_strncpyz( title, cgs.configStrings[CS_GAMETYPETITLE], sizeof( title ) );
@@ -943,22 +1235,15 @@ void CG_DrawScoreboard( void )
 	else
 		mapstr = mapname;
 
+	int header_max_w = (int)( min( vp.safe_w, (float)cgs.vidWidth ) * 0.75f );
+
 	// Draw map name
-	trap_SCR_DrawStringWidth( xpos, ypos, ALIGN_CENTER_TOP, mapstr, cgs.vidWidth*0.75, font, whiteTransparent );
+	trap_SCR_DrawStringWidth( xpos, ypos, ALIGN_CENTER_TOP, mapstr, header_max_w, font, whiteTransparent );
 	ypos += trap_SCR_FontHeight( font );
 
 	// Draw server name
-	trap_SCR_DrawStringWidth( xpos, ypos, ALIGN_CENTER_TOP, cgs.configStrings[CS_HOSTNAME], cgs.vidWidth*0.75, font, whiteTransparent );
+	trap_SCR_DrawStringWidth( xpos, ypos, ALIGN_CENTER_TOP, cgs.configStrings[CS_HOSTNAME], header_max_w, font, whiteTransparent );
 	ypos += trap_SCR_FontHeight( font );
-
-	// calculate the panel width from the layout
-	panelWidth = 0;
-	layout = cgs.configStrings[CS_SCB_PLAYERTAB_LAYOUT];
-	while( SCR_GetNextColumnLayout( &layout, NULL, &type, &width, font ) != NULL )
-	{
-		if( !SCR_SkipColumn( type ) )
-			panelWidth += width;
-	}
 
 	// count how many entries per team
 	int numentries[GS_MAX_TEAMS] = {0};
@@ -981,18 +1266,18 @@ void CG_DrawScoreboard( void )
 			if ( !Q_stricmp( token, "&t" ) ) // team tab
 			{
 				yoffset = 0;
-				yoffset += SCR_DrawTeamTab( &ptr, &team, xpos, ypos + yoffset, panelWidth, font, titlefont, pass );
+				yoffset += SCR_DrawTeamTab( &ptr, &team, xpos, ypos + yoffset, panelWidth, font, titlefont, pass, &vp, scb_unit_px );
 			}
 			else if ( !Q_stricmp( token, "&p" ) ) // player tab
 			{
 				bool islast = false;
-				if (pass && entry[team] == numentries[team] - 1)
+				if ( pass > 0 && entry[team] == numentries[team] - 1 )
 					islast = true;
-				yoffset += SCR_DrawPlayerTab( &ptr, team, xpos, ypos + yoffset, panelWidth, font, pass, islast );
+				yoffset += SCR_DrawPlayerTab( &ptr, team, xpos, ypos + yoffset, panelWidth, font, pass, islast, scb_unit_px );
 
-				if (pass)
+				if ( pass > 0 )
 					entry[team]++;
-				else
+				else if ( pass == 0 )
 					numentries[team]++;
 			}
 			else if ( !Q_stricmp( token, "&w" ) ) // list of challengers
@@ -1007,7 +1292,7 @@ void CG_DrawScoreboard( void )
 				if ( yoffset < maxyoffset )
 					yoffset = maxyoffset;
 
-				maxyoffset += SCR_DrawSpectators( &ptr, xpos, ypos + yoffset, panelWidth, font, true, "Spectators", colorYellow, pass );
+				maxyoffset += SCR_DrawSpectators( &ptr, xpos, ypos + yoffset, panelWidth, font, true, "Spectators", colorYellow, pass, &vp );
 			}
 			else if( !Q_stricmp( token, "&y" ) ) // list of chasers
 			{
@@ -1015,7 +1300,7 @@ void CG_DrawScoreboard( void )
 					yoffset = maxyoffset;
 
 				if( cg_showChasers->integer )
-					maxyoffset += SCR_DrawSpectators( &ptr, xpos, ypos + yoffset, panelWidth, font, false, "Chasers", colorOrange, pass );
+					maxyoffset += SCR_DrawSpectators( &ptr, xpos, ypos + yoffset, panelWidth, font, false, "Chasers", colorOrange, pass, &vp );
 				else
 					SCR_IgnoreSpectators( &ptr, false );
 			}
@@ -1023,13 +1308,13 @@ void CG_DrawScoreboard( void )
 			if ( yoffset > maxyoffset )
 				maxyoffset = yoffset;
 		}
-		if( !pass )
+		if( pass == 0 )
 			SCR_DrawPlayerIcons( font );
 	}
 
 	// add the player stats
 	yoffset = maxyoffset + trap_SCR_FontHeight( font );
-	yoffset += SCB_DrawPlayerStats( xpos, ypos + yoffset, monofont );
+	yoffset += SCB_DrawPlayerStats( xpos, ypos + yoffset, monofont, scb_unit_px );
 }
 
 

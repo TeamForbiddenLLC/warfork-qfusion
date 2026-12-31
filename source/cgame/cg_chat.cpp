@@ -19,6 +19,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "cg_local.h"
+#include "../hud/hud_coord.h"
 
 /*
 ** CG_InitChat
@@ -53,6 +54,16 @@ void CG_StackChatString( cg_gamechat_t *chat, const char *str )
 void CG_DrawChat( cg_gamechat_t *chat, int x, int y, char *fontName, struct qfontface_s *font, int fontSize,
 				 int width, int height, int padding_x, int padding_y, vec4_t backColor, struct shader_s *backShader )
 {
+	if( !chat || width <= 0 || height <= 0 )
+		return;
+
+	padding_x = max( 0, padding_x );
+	padding_y = max( 0, padding_y );
+	const int inner_w = width - padding_x * 2;
+	const int inner_h = height - padding_y * 2;
+	if( inner_w <= 0 || inner_h <= 0 )
+		return;
+
 	int i, j;
 	int s, e, w;
 	int utf_len;
@@ -69,12 +80,19 @@ void CG_DrawChat( cg_gamechat_t *chat, int x, int y, char *fontName, struct qfon
 	vec4_t fontColor;
 	bool chat_active = false;
 	bool background_drawn = false;
-	int corner_radius = 12 * cgs.vidHeight / 600;
+	hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight );
+	int corner_radius = max( 1, (int)floorf( ( 12.0f * 0.6f ) * vp.unit_px + 0.5f ) );
+	if( corner_radius * 2 > width ) corner_radius = width / 2;
+	if( corner_radius > height ) corner_radius = height;
+	corner_radius = max( 0, corner_radius );
 	int background_y;
 	int first_candidate;
+	static cvar_t *s_con_messageMode = nullptr;
+	if( !s_con_messageMode )
+		s_con_messageMode = trap_Cvar_Get( "con_messageMode", "0", 0 );
 
 	font_height = trap_SCR_FontHeight( font );
-	message_mode = (int)trap_Cvar_Value( "con_messageMode" );
+	message_mode = s_con_messageMode ? s_con_messageMode->integer : 0;
 	chat_active = ( chat->lastMsgTime + GAMECHAT_WAIT_IN_TIME + GAMECHAT_FADE_IN_TIME > cg.realTime || message_mode );
 	lines = 0;
 	total_lines = /*!message_mode ? 0 : */1;
@@ -188,7 +206,7 @@ parse_string:
 				break;
 
 			w = -1;
-			len = trap_SCR_StrlenForWidth( text + s, font, width - padding_x * 2 );
+			len = trap_SCR_StrlenForWidth( text + s, font, inner_w );
 			clamp_low( len, 1 );
 
 			for( j = s; ( j < ( s + len ) ) && text[j] != '\0'; j += utf_len )
@@ -274,7 +292,7 @@ parse_string:
 	}
 
 	// let the engine know where the input line should be drawn
-	trap_SCR_DrawChat( x + padding_x, y + height - padding_y - font_height, width - padding_x, font );
+	trap_SCR_DrawChat( x + padding_x, y + height - padding_y - font_height, max( 1, width - padding_x ), font );
 
 	chat->lastActive = chat_active;
 }
