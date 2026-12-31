@@ -42,33 +42,40 @@ HudsDataSource::~HudsDataSource( void )
 
 void HudsDataSource::UpdateHudsList( void )
 {
-	int i;
-
-	hudsList.clear();
+	HudList newList;
 
 	if( trap::IN_SupportedDevices() & IN_DEVICE_TOUCHSCREEN )
 	{
-		getFileList( hudsList, "huds", ".hud" );
+		getFileList( newList, "huds", ".hud" );
 	}
 	else
 	{
 		HudList tempHudsList;
 		getFileList( tempHudsList, "huds", ".hud" );
-		int tempSize = tempHudsList.size();
-		for( i = 0; i < tempSize; i++ )
+		const int tempSize = (int)tempHudsList.size();
+		for( int i = 0; i < tempSize; i++ )
 		{
 			const std::string &tempName = tempHudsList[i];
 			size_t tempNameLength = tempName.length();
 			if( ( tempNameLength >= 6 ) && !Q_stricmp( tempName.c_str() + tempNameLength - 6, "_touch" ) )
 				continue;
 
-			hudsList.push_back( tempName );
+			newList.push_back( tempName );
 		}
 	}
 
-	int size = hudsList.size();
-	for( i = 0; i < size; i++ )
-		NotifyRowAdd( TABLE_NAME, i, 1 );
+	if( newList == hudsList )
+		return;
+
+	const int oldSize = (int)hudsList.size();
+	hudsList.clear();
+	if( oldSize > 0 )
+		NotifyRowRemove( TABLE_NAME, 0, oldSize );
+
+	hudsList.swap( newList );
+	const int newSize = (int)hudsList.size();
+	if( newSize > 0 )
+		NotifyRowAdd( TABLE_NAME, 0, newSize );
 }
 
 void HudsDataSource::GetRow( StringList &row, const String &table, int row_index, const StringList &columns )
