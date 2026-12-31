@@ -168,9 +168,10 @@ void R_ShutdownPortals()
 	}
 }
 
-static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int width, int height, bool filtered) {
+static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int width, int height, bool noFiltering) {
 	assert( Q_ARRAY_COUNT( rsh.portalFBs ) >= MAX_PORTAL_TEXTURES );
 	assert(cmd->parent != NULL);
+	const int samplerFlags = noFiltering ? ( IT_NOFILTERING | IT_CLAMP ) : ( IT_NOMIPMAP | IT_CLAMP );
 	struct portal_fb_s *bestFB = NULL;
 	for( size_t i = 0; i < MAX_PORTAL_TEXTURES; i++ ) {
 		struct portal_fb_s *portalFB = &rsh.portalFBs[i];
@@ -179,7 +180,7 @@ static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int 
 		}
 		if( IsRITextureValid( &portalFB->colorTexture ) ) {
 			if( portalFB->width == width && portalFB->height == height ) {
-				portalFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( filtered ? 0 : IT_NOFILTERING ) );
+				portalFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( samplerFlags ) );
 				assert( !RI_IsEmptyDescriptor( &portalFB->samplerDescriptor ) );
 				portalFB->frameNum = rsh.frameSetCount;
 				return portalFB;
@@ -188,7 +189,7 @@ static struct portal_fb_s* __ResolvePortalSurface(struct FrameState_s *cmd, int 
 		bestFB = portalFB;
   }
   if( bestFB ) {
-	  bestFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( filtered ? 0 : IT_NOFILTERING ) );
+	  bestFB->samplerDescriptor = RIDescriptorSampler( &rsh.device, R_ResolveSamplerDescriptor( samplerFlags ) );
 	  assert( !RI_IsEmptyDescriptor( &bestFB->samplerDescriptor ) );
 	  bestFB->frameNum = rsh.frameSetCount;
 	  bestFB->width = width;

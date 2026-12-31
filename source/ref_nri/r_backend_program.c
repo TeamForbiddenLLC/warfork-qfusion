@@ -761,7 +761,7 @@ void RB_RenderMeshGLSLProgrammed( struct FrameState_s *cmd, const shaderpass_t *
 					if( rgbgenfunc->type == SHADER_FUNC_NOISE ) {
 						adjust = __BackendGetNoiseValue( 0, 0, 0, ( rb.currentShaderTime + rgbgenfunc->args[2] ) * rgbgenfunc->args[3] );
 					} else {
-						adjust = __Shader_Func( rgbgenfunc->type, rb.currentShaderTime * rgbgenfunc->args[3] + rgbgenfunc->args[2] ) * rgbgenfunc->args[1] + rgbgenfunc->args[0];
+						adjust = __Shader_Func( rgbgenfunc->type, rb.currentShaderTime * rgbgenfunc->args[3] + rgbgenfunc->args[2] );
 					}
 					adjust = adjust * rgbgenfunc->args[1] + rgbgenfunc->args[0];
 				}

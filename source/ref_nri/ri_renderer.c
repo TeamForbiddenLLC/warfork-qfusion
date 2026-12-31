@@ -103,14 +103,14 @@ void VK_ConfigureBufferQueueFamilies( VkBufferCreateInfo *info, struct RIQueue_s
 	size_t queueFamilyIndexCount = 0;
 	for( size_t i = 0; i < numQueues; i++ ) {
 		if( queues[i].vk.queue ) {
-			const uint32_t queueBit = ( 1 << queues[i].vk.queueFamilyIdx );
-			if( ( uniqueQueue & queueBit ) == 0 ) {
-				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx; // dev->queues[i].vk.queueFamilyIdx;
+			const uint32_t queueBit = ( 1u << queues[i].vk.queueFamilyIdx );
+			if( ( uniqueQueue & queueBit ) == 0 && queueFamilyIndexCount < reservedLen ) {
+				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx;
 			}
 			uniqueQueue |= queueBit;
 		}
 	}
-	info->queueFamilyIndexCount = queueFamilyIndexCount;
+	info->queueFamilyIndexCount = (uint32_t)queueFamilyIndexCount;
 	info->pQueueFamilyIndices = queueFamilies;
 	info->sharingMode = ( queueFamilyIndexCount > 1 ) ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
 }
@@ -121,14 +121,14 @@ void VK_ConfigureImageQueueFamilies( VkImageCreateInfo *info, struct RIQueue_s *
 	size_t queueFamilyIndexCount = 0;
 	for( size_t i = 0; i < numQueues; i++ ) {
 		if( queues[i].vk.queue ) {
-			const uint32_t queueBit = ( 1 << queues[i].vk.queueFamilyIdx );
-			if( ( uniqueQueue & queueBit ) == 0 ) {
-				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx; // dev->queues[i].vk.queueFamilyIdx;
+			const uint32_t queueBit = ( 1u << queues[i].vk.queueFamilyIdx );
+			if( ( uniqueQueue & queueBit ) == 0 && queueFamilyIndexCount < reservedLen ) {
+				queueFamilies[queueFamilyIndexCount++] = queues[i].vk.queueFamilyIdx;
 			}
 			uniqueQueue |= queueBit;
 		}
 	}
-	info->queueFamilyIndexCount = queueFamilyIndexCount;
+	info->queueFamilyIndexCount = (uint32_t)queueFamilyIndexCount;
 	info->pQueueFamilyIndices = queueFamilies;
 	info->sharingMode = ( queueFamilyIndexCount > 1 ) ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
 }
@@ -438,7 +438,7 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 					physicalAdapter->drawIndirectMaxNum = limits->maxDrawIndirectCount;
 					physicalAdapter->samplerLodBiasMin = -limits->maxSamplerLodBias;
 					physicalAdapter->samplerLodBiasMax = limits->maxSamplerLodBias;
-					physicalAdapter->samplerAnisotropyMax = limits->maxSamplerAnisotropy;
+					physicalAdapter->samplerAnisotropyMax = features.features.samplerAnisotropy ? limits->maxSamplerAnisotropy : 1.0f;
 					physicalAdapter->texelOffsetMin = limits->minTexelOffset;
 					physicalAdapter->texelOffsetMax = limits->maxTexelOffset;
 					physicalAdapter->texelGatherOffsetMin = limits->minTexelGatherOffset;

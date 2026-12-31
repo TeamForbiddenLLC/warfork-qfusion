@@ -337,43 +337,6 @@ rserr_t R_Init( const char *applicationName, const char *screenshotPrefix, int s
 }
 
 /*
-* R_PostInit
-*/
-static rserr_t R_PostInit( void )
-{
-
-	R_InitDrawLists();
-
-
-	R_TextureMode( r_texturemode->string );
-
-	R_AnisotropicFilter( r_texturefilter->integer );
-
-	// load and compile GLSL programs
-	RP_Init();
-
-	R_InitVBO();
-
-	R_InitImages();
-
-	R_InitShaders();
-
-	R_InitCinematics();
-
-	R_InitSkinFiles();
-
-	R_InitModels();
-
-	R_ClearScene();
-
-	R_InitVolatileAssets();
-
-	R_ClearRefInstStack();
-
-	return rserr_ok;
-}
-
-/*
 * R_InitVolatileAssets
 */
 static void R_InitVolatileAssets( void )

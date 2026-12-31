@@ -262,9 +262,39 @@ static inline void RI_VK_SetObjectName( VkDevice device, VkObjectType type, uint
 	vkSetDebugUtilsObjectNameEXT( device, &nameInfo );
 }
 
-// Mid-pass clear of the first colorNum color attachments (clearColor NULL => transparent black) and/or depth.
-static inline void RI_VK_CmdClearAttachments( VkCommandBuffer cmd, VkRect2D rect, uint32_t colorNum, const float clearColor[4], bool clearDepth )
+static inline VkRect2D RI_VK_ClampRect2D( VkRect2D area, VkRect2D bounds )
 {
+	const int64_t minX = bounds.offset.x;
+	const int64_t minY = bounds.offset.y;
+	const int64_t maxX = (int64_t)bounds.offset.x + (int64_t)bounds.extent.width;
+	const int64_t maxY = (int64_t)bounds.offset.y + (int64_t)bounds.extent.height;
+
+	int64_t x0 = area.offset.x;
+	int64_t y0 = area.offset.y;
+	int64_t x1 = x0 + (int64_t)area.extent.width;
+	int64_t y1 = y0 + (int64_t)area.extent.height;
+
+	if( x0 < minX ) x0 = minX;
+	if( y0 < minY ) y0 = minY;
+	if( x1 > maxX ) x1 = maxX;
+	if( y1 > maxY ) y1 = maxY;
+
+	VkRect2D out = { { 0, 0 }, { 0, 0 } };
+	if( x1 > x0 && y1 > y0 ) {
+		out.offset.x = (int32_t)x0;
+		out.offset.y = (int32_t)y0;
+		out.extent.width = (uint32_t)( x1 - x0 );
+		out.extent.height = (uint32_t)( y1 - y0 );
+	}
+	return out;
+}
+
+// Mid-pass clear of the first colorNum color attachments (clearColor NULL => transparent black) and/or depth.
+static inline void RI_VK_CmdClearAttachments( VkCommandBuffer cmd, VkRect2D rect, VkRect2D bounds, uint32_t colorNum, const float clearColor[4], bool clearDepth )
+{
+	rect = RI_VK_ClampRect2D( rect, bounds );
+	if( rect.extent.width == 0 || rect.extent.height == 0 )
+		return;
 	VkClearAttachment attachments[9] = { 0 };
 	uint32_t num = 0;
 	assert( colorNum < Q_ARRAY_COUNT( attachments ) );

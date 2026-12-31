@@ -160,7 +160,16 @@ void FR_CmdClearAttachments( struct FrameState_s *cmd, bool clearColors, const f
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		if( cmd->pipeline.numColorsAttachments == 0 )
 			return;
-		RI_VK_CmdClearAttachments( cmd->handle.vk.cmd, RIViewportToRect2D( &cmd->viewport ), clearColors ? cmd->pipeline.numColorsAttachments : 0, clearColor, clearDepth );
+		if( cmd->viewport.width <= 0.0f || cmd->viewport.height <= 0.0f )
+			return;
+		const VkRect2D bounds = {
+			{ 0, 0 },
+			{
+				cmd->activeRendering.width ? cmd->activeRendering.width : rsh.swapchain.width,
+				cmd->activeRendering.height ? cmd->activeRendering.height : rsh.swapchain.height,
+			},
+		};
+		RI_VK_CmdClearAttachments( cmd->handle.vk.cmd, RIViewportToRect2D( &cmd->viewport ), bounds, clearColors ? cmd->pipeline.numColorsAttachments : 0, clearColor, clearDepth );
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )
