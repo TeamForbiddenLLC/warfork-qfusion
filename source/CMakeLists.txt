@@ -345,6 +345,7 @@ endif()
 add_subdirectory(extern)
 
 add_subdirectory(qcore)
+add_subdirectory(hud)
 
 add_subdirectory(ref_base)
 add_subdirectory(angelwrap)
