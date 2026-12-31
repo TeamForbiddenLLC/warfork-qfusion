@@ -934,7 +934,7 @@ void RF_EndFrame( void )
 				VkSemaphoreSubmitInfo secondarySignal = {
 					.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
 					.semaphore = rsh.secondary[i].vk.semaphore,
-					.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+					.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT
 				};
 
 				VkSubmitInfo2 submitInfo = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
@@ -966,7 +966,7 @@ void RF_EndFrame( void )
 				extraWaits[numExtraWaits++] = (VkSemaphoreSubmitInfo){
 					.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
 					.semaphore = rsh.secondary[i].vk.semaphore,
-					.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+					.stageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
 				};
 			}
 

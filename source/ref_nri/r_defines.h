@@ -18,7 +18,7 @@
 #define BINDING_SETS_PER_POOL 24
 
 // DirectX 12 requires ubo's be aligned by 256
-const static uint32_t UBOBlockerBufferSize = 256 * 128;
+const static uint32_t UBOBlockerBufferSize = 256 * 2048;
 const static uint32_t UBOBlockerBufferAlignmentReq = 256;
 #endif
 

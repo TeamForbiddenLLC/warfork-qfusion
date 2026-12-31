@@ -46,6 +46,9 @@ void RI_D3D12_BeginCmd( struct RIDevice_s *dev, struct RICmd_s *cmd )
 	c->rootSignature = nullptr;
 	c->topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
 	memset( c->streams, 0, sizeof( c->streams ) );
+	c->indexBuffer = 0;
+	c->indexSize = 0;
+	c->indexFormat = DXGI_FORMAT_UNKNOWN;
 	ID3D12DescriptorHeap *heaps[] = { device->resourceHeap, device->samplerHeap };
 	c->list->SetDescriptorHeaps( 2, heaps );
 }
@@ -271,18 +274,31 @@ void RI_D3D12_CmdBindVertexBuffer( struct RICmd_s *cmd, uint32_t slot, const str
 {
 	assert( slot < RI_MAX_VERTEX_BINDINGS );
 	RID3D12VertexStream_s *stream = &cmd->d3d12.cmd->streams[slot];
-	stream->address = buffer->d3d12.gpuAddress + offset;
-	stream->size = (uint32_t)( buffer->d3d12.size > offset ? buffer->d3d12.size - offset : 0 );
+	const D3D12_GPU_VIRTUAL_ADDRESS address = buffer->d3d12.gpuAddress + offset;
+	const uint32_t size = (uint32_t)( buffer->d3d12.size > offset ? buffer->d3d12.size - offset : 0 );
+	if( stream->address == address && stream->size == size )
+		return;
+	stream->address = address;
+	stream->size = size;
 	stream->dirty = true;
 }
 
 void RI_D3D12_CmdBindIndexBuffer( struct RICmd_s *cmd, const struct RIBuffer_s *buffer, uint64_t offset, enum RIIndexType_e indexType )
 {
+	RID3D12Cmd_s *c = cmd->d3d12.cmd;
+	const D3D12_GPU_VIRTUAL_ADDRESS addr = buffer->d3d12.gpuAddress + offset;
+	const UINT size = (UINT)( buffer->d3d12.size > offset ? buffer->d3d12.size - offset : 0 );
+	const DXGI_FORMAT format = indexType == RI_INDEX_TYPE_32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT;
+	if( c->indexBuffer == addr && c->indexSize == size && c->indexFormat == format )
+		return;
 	D3D12_INDEX_BUFFER_VIEW view;
-	view.BufferLocation = buffer->d3d12.gpuAddress + offset;
-	view.SizeInBytes = (UINT)( buffer->d3d12.size > offset ? buffer->d3d12.size - offset : 0 );
-	view.Format = indexType == RI_INDEX_TYPE_32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT;
-	cmd->d3d12.cmd->list->IASetIndexBuffer( &view );
+	view.BufferLocation = addr;
+	view.SizeInBytes = size;
+	view.Format = format;
+	c->list->IASetIndexBuffer( &view );
+	c->indexBuffer = addr;
+	c->indexSize = size;
+	c->indexFormat = format;
 }
 
 void RI_D3D12_CmdSetRootSignature( RID3D12Cmd_s *cmd, ID3D12RootSignature *rootSignature )

@@ -479,8 +479,15 @@ void R_DrawShadowmaps(struct FrameState_s* cmd)
 			lod = (int)( lod / r_shadows_lodscale->value );
 		}
 
-		// allocate/resize the texture if needed
-		struct shadow_fb_s *fb = __ResolveShadowSurface( i, rsc.refdef.width, rsc.refdef.height );
+		// allocate/resize the texture if needed (cap to r_shadows_maxtexsize like ref_gl)
+		int shadowW = rsc.refdef.width;
+		int shadowH = rsc.refdef.height;
+		if( r_shadows_maxtexsize->integer > 0 ) {
+			const int maxShadowSize = max( SHADOWMAP_MIN_VIEWPORT_SIZE, r_shadows_maxtexsize->integer );
+			shadowW = min( shadowW, maxShadowSize );
+			shadowH = min( shadowH, maxShadowSize );
+		}
+		struct shadow_fb_s *fb = __ResolveShadowSurface( i, shadowW, shadowH );
 		if( !fb ) {
 			continue;
 		}

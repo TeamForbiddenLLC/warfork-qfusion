@@ -158,6 +158,9 @@ struct RID3D12Cmd_s {
 	ID3D12RootSignature *rootSignature;
 	D3D12_PRIMITIVE_TOPOLOGY topology;
 	RID3D12VertexStream_s streams[RI_MAX_VERTEX_BINDINGS];
+	D3D12_GPU_VIRTUAL_ADDRESS indexBuffer;
+	UINT indexSize;
+	DXGI_FORMAT indexFormat;
 	std::vector<D3D12_RESOURCE_BARRIER> barriers; // scratch
 };
 

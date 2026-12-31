@@ -158,6 +158,14 @@ struct RICmd_s {
 #if ( DEVICE_IMPL_VULKAN )
 		struct {
 			VkCommandBuffer cmd;
+			VkPipeline boundPipeline;
+			VkPipelineLayout boundPipelineLayout;
+			VkDescriptorSet boundDescriptorSets[4];
+			VkBuffer boundVertexBuffers[24];
+			uint64_t boundVertexOffsets[24];
+			VkBuffer boundIndexBuffer;
+			uint64_t boundIndexOffset;
+			uint16_t boundIndexType;
 		} vk;
 #endif
 #if ( DEVICE_IMPL_MTL )
