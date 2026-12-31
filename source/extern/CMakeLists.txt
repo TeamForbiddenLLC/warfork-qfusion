@@ -11,10 +11,17 @@ if (NOT GAME_MODULES_ONLY)
     # SPIR-V is then cross-compiled to MSL (SPIRV-Cross) for the Metal backend.
     add_subdirectory(glslang)
 
-    if(RI_BACKEND STREQUAL "MTL")
-      # SPIRV-Cross turns the SPIR-V glslang emits into MSL for the Metal backend. Only the MSL target
+    if(RI_BACKEND MATCHES "^(MTL|D3D12)$")
+      if(RI_BACKEND STREQUAL "MTL")
+        set(RI_CROSS_MSL ON)
+        set(RI_CROSS_HLSL OFF)
+      else()
+        set(RI_CROSS_MSL OFF)
+        set(RI_CROSS_HLSL ON)
+      endif()
+      # SPIRV-Cross turns the SPIR-V glslang emits into MSL for Metal and HLSL for D3D12. Only that target
       # and the C API are needed (r_program.c is C); everything else is switched off to keep the build
-      # small. MSL depends on the GLSL backend, so SPIRV_CROSS_ENABLE_GLSL must stay ON.
+      # small. Both depend on the GLSL backend, so SPIRV_CROSS_ENABLE_GLSL must stay ON.
       # The top-level cmake_minimum_required caps policies at 3.5, so CMP0077 is OLD and a plain set()
       # would be clobbered by SPIRV-Cross's own option() calls -- force the cache entries instead.
       set(SPIRV_CROSS_SHARED         OFF CACHE BOOL "" FORCE)
@@ -22,13 +29,17 @@ if (NOT GAME_MODULES_ONLY)
       set(SPIRV_CROSS_CLI            OFF CACHE BOOL "" FORCE)
       set(SPIRV_CROSS_ENABLE_TESTS   OFF CACHE BOOL "" FORCE)
       set(SPIRV_CROSS_ENABLE_GLSL    ON  CACHE BOOL "" FORCE)
-      set(SPIRV_CROSS_ENABLE_MSL     ON  CACHE BOOL "" FORCE)
+      set(SPIRV_CROSS_ENABLE_MSL     ${RI_CROSS_MSL}  CACHE BOOL "" FORCE)
       set(SPIRV_CROSS_ENABLE_C_API   ON  CACHE BOOL "" FORCE)
-      set(SPIRV_CROSS_ENABLE_HLSL    OFF CACHE BOOL "" FORCE)
+      set(SPIRV_CROSS_ENABLE_HLSL    ${RI_CROSS_HLSL} CACHE BOOL "" FORCE)
       set(SPIRV_CROSS_ENABLE_CPP     OFF CACHE BOOL "" FORCE)
       set(SPIRV_CROSS_ENABLE_REFLECT OFF CACHE BOOL "" FORCE)
       set(SPIRV_CROSS_ENABLE_UTIL    OFF CACHE BOOL "" FORCE)
       add_subdirectory(SPIRV-Cross)
+    endif()
+
+    if(RI_BACKEND STREQUAL "D3D12")
+      add_subdirectory(D3D12MemoryAllocator)
     endif()
 
     # Vulkan-only externals. The Metal backend (RI_BACKEND=MTL, the macOS default) neither needs

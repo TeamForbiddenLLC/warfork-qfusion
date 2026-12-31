@@ -125,6 +125,8 @@ bool R_WIN_InitWindow(win_init_t* init) {
     case VID_WINDOW_VULKAN:
       winFlags = SDL_WINDOW_VULKAN;
       break;
+    case VID_WINDOW_D3D12:
+      break; // the swapchain attaches to any window
 #ifdef __APPLE__
     case VID_WINDOW_METAL:
       winFlags = SDL_WINDOW_METAL;

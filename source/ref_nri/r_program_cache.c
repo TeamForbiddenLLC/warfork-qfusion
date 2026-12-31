@@ -20,6 +20,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "r_local.h"
 #include "r_program_cache.h"
+#include "ri_d3d12.h"
+#include "qhash.h"
 #include "stb_ds.h"
 
 #define GLSL_CACHE_FILE_NAME "cache/nri_glsl.cache"
@@ -621,3 +623,125 @@ void RP_StorePipelineCache( void ) {}
 void RP_ShutdownPipelineCache( void ) {}
 
 #endif // DEVICE_IMPL_VULKAN
+
+#if ( DEVICE_IMPL_D3D12 )
+
+#define BYTECODE_CACHE_FILE_NAME "cache/nri_dxbc.cache"
+#define BYTECODE_CACHE_MAGIC ( ( 'W' ) | ( 'F' << 8 ) | ( 'B' << 16 ) | ( 'C' << 24 ) )
+#define BYTECODE_FOURCC ( ( 'D' ) | ( 'X' << 8 ) | ( 'B' << 16 ) | ( 'C' << 24 ) )
+
+struct r_bytecode_cache_header_s {
+	uint32_t magic;
+	uint32_t version; // GLSL_BITS_VERSION, 0 while writing
+};
+
+struct r_bytecode_record_s {
+	uint64_t key;
+	uint32_t size; // the bytecode follows
+	uint32_t reserved;
+};
+
+static struct r_bytecode_entry_s {
+	uint64_t key;
+	struct r_bytecode_s {
+		void *code;
+		uint32_t size;
+	} value;
+} *r_bytecodeCache = NULL; // stb_ds hash map
+static bool r_bytecodeCacheDirty = false;
+
+void RP_BytecodeCacheOpen( void )
+{
+	uint8_t *buf = NULL;
+	struct r_bytecode_cache_header_s header;
+
+	r_bytecodeCacheDirty = false;
+	if( !r_shaderCache->integer )
+		return;
+	const int fileLen = R_LoadCacheFile( BYTECODE_CACHE_FILE_NAME, (void **)&buf );
+	if( !buf )
+		return;
+	if( fileLen >= (int)sizeof( header ) ) {
+		memcpy( &header, buf, sizeof( header ) );
+		size_t offset = header.magic == BYTECODE_CACHE_MAGIC && header.version == GLSL_BITS_VERSION ? sizeof( header ) : (size_t)fileLen;
+		while( offset + sizeof( struct r_bytecode_record_s ) <= (size_t)fileLen ) {
+			struct r_bytecode_record_s record;
+			uint32_t fourcc = 0;
+			memcpy( &record, buf + offset, sizeof( record ) );
+			offset += sizeof( record );
+			if( record.size < sizeof( fourcc ) || record.size > (size_t)fileLen - offset )
+				break; // truncated
+			// the runtime checks the checksum that follows this before it uses any of it
+			memcpy( &fourcc, buf + offset, sizeof( fourcc ) );
+			if( fourcc != BYTECODE_FOURCC )
+				break;
+			if( hmgeti( r_bytecodeCache, record.key ) < 0 ) {
+				struct r_bytecode_s entry = { .code = malloc( record.size ), .size = record.size };
+				memcpy( entry.code, buf + offset, record.size );
+				hmput( r_bytecodeCache, record.key, entry );
+			}
+			offset += record.size;
+		}
+	}
+	ri.Com_DPrintf( "bytecode cache: %i entries\n", (int)hmlen( r_bytecodeCache ) );
+	R_FreeFile( buf );
+}
+
+bool RP_BytecodeCacheCompile( const char *source, const char *name, const char *target, void **code, size_t *size )
+{
+	if( !r_shaderCache->integer )
+		return RI_D3D12_CompileHLSL( source, name, target, code, size );
+
+	const uint64_t key = hash_data( hash_data( HASH_INITIAL_VALUE, target, strlen( target ) ), source, strlen( source ) );
+	const ptrdiff_t index = hmgeti( r_bytecodeCache, key );
+	if( index >= 0 ) {
+		const struct r_bytecode_s *entry = &r_bytecodeCache[index].value;
+		*code = malloc( entry->size );
+		*size = entry->size;
+		memcpy( *code, entry->code, entry->size );
+		return true;
+	}
+	if( !RI_D3D12_CompileHLSL( source, name, target, code, size ) )
+		return false;
+	struct r_bytecode_s entry = { .code = malloc( *size ), .size = (uint32_t)*size };
+	memcpy( entry.code, *code, *size );
+	hmput( r_bytecodeCache, key, entry );
+	r_bytecodeCacheDirty = true;
+	return true;
+}
+
+void RP_BytecodeCacheStore( void )
+{
+	int handle = 0;
+	if( r_bytecodeCacheDirty && r_shaderCache->integer ) {
+		if( FS_FOpenFile( BYTECODE_CACHE_FILE_NAME, &handle, FS_WRITE | FS_CACHE ) == -1 ) {
+			Com_Printf( S_COLOR_YELLOW "Could not open %s for writing.\n", BYTECODE_CACHE_FILE_NAME );
+		} else {
+			const struct r_bytecode_cache_header_s header = { .magic = BYTECODE_CACHE_MAGIC };
+			FS_Write( &header, sizeof( header ), handle );
+			for( ptrdiff_t i = 0; i < hmlen( r_bytecodeCache ); i++ ) {
+				const struct r_bytecode_record_s record = { .key = r_bytecodeCache[i].key, .size = r_bytecodeCache[i].value.size };
+				FS_Write( &record, sizeof( record ), handle );
+				FS_Write( r_bytecodeCache[i].value.code, record.size, handle );
+			}
+			FS_FCloseFile( handle );
+
+			// commit, as the SPIR-V cache does
+			if( FS_FOpenFile( BYTECODE_CACHE_FILE_NAME, &handle, FS_UPDATE | FS_CACHE ) != -1 ) {
+				const uint32_t version = GLSL_BITS_VERSION;
+				FS_Seek( handle, offsetof( struct r_bytecode_cache_header_s, version ), FS_SEEK_SET );
+				FS_Write( &version, sizeof( version ), handle );
+				FS_FCloseFile( handle );
+			} else {
+				Com_Printf( S_COLOR_YELLOW "Could not commit %s.\n", BYTECODE_CACHE_FILE_NAME );
+			}
+		}
+	}
+	for( ptrdiff_t i = 0; i < hmlen( r_bytecodeCache ); i++ )
+		free( r_bytecodeCache[i].value.code );
+	hmfree( r_bytecodeCache );
+	r_bytecodeCache = NULL;
+	r_bytecodeCacheDirty = false;
+}
+
+#endif // DEVICE_IMPL_D3D12

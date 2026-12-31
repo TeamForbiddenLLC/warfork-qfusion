@@ -6,6 +6,7 @@
 #include "ri_types.h"
 #include "ri_vk.h"
 #include "ri_mtl.h"
+#include "ri_d3d12.h"
 #include "../qcommon/qcommon.h"
 
 #if ( DEVICE_IMPL_VULKAN )
@@ -320,6 +321,11 @@ int InitRISwapchain( struct RIDevice_s *dev, struct RISwapchainDesc_s *init, str
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_InitSwapchain( dev, init, swapchain );
+	}
+#endif
 	return RI_SUCCESS;
 }
 
@@ -387,6 +393,11 @@ uint32_t RISwapchainAcquireNextTexture( struct RIDevice_s *dev, struct RISwapcha
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_SwapchainAcquire( swapchain );
+	}
+#endif
 	return 0;
 }
 
@@ -416,6 +427,12 @@ void FreeRISwapchain( struct RIDevice_s *dev, struct RISwapchain_s *swapchain )
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		// The CAMetalLayer and its drawables are owned by the window / autorelease pool; just drop our refs.
+		memset( swapchain, 0, sizeof( struct RISwapchain_s ) );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_FreeSwapchain( swapchain );
 		memset( swapchain, 0, sizeof( struct RISwapchain_s ) );
 	}
 #endif
@@ -517,6 +534,9 @@ int RISwapchainFrameSubmit( struct RIDevice_s *dev, struct RISwapchain_s *swapch
 			// flushes the flip on this thread and returns the drawable to the layer's pool. A GPU-scheduled
 			// presentDrawable does NOT recycle here (the engine never services the Cocoa run loop), so this
 			// stays synchronous — ~vsync paced, one frame in flight. (Async pacing was tried and hangs.)
+			// always reserved, even when no drawable was acquired: the frame is still submitted and still paced
+			const uint64_t signalValue = RITimelineNext( desc->timeline );
+			mtlc_command_buffer_encode_signal_event( desc->cmd->mtl.cmd, desc->timeline->mtl.event, signalValue );
 			mtlc_command_buffer_commit( desc->cmd->mtl.cmd );
 			mtlc_command_buffer_wait_until_scheduled( desc->cmd->mtl.cmd );
 			if( !swapchain->mtl.acquireFailed && !ca_metal_drawable_is_nil( swapchain->mtl.currentDrawable ) ) {
@@ -528,6 +548,12 @@ int RISwapchainFrameSubmit( struct RIDevice_s *dev, struct RISwapchain_s *swapch
 			swapchain->mtl.currentTexture = mtlc_texture_from_id( NULL );
 			swapchain->mtl.acquireFailed = 0;
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RI_D3D12_Submit( dev, queue, desc->cmd, desc->timeline, RITimelineNext( desc->timeline ) );
+		RI_D3D12_SwapchainPresent( dev, swapchain );
 	}
 #endif
 	return RI_SUCCESS;
@@ -680,6 +706,11 @@ int RISwapchainResize( struct RIDevice_s *dev, struct RISwapchain_s *swapchain, 
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_SwapchainResize( dev, swapchain, width, height );
+	}
+#endif
 	return 1;
 }
 
@@ -707,6 +738,11 @@ struct RITextureView_s RISwapchainGetTextureView(struct RISwapchain_s *swapchain
 		view.mtl.texture = swapchain->mtl.currentTexture; // the acquired drawable's texture serves as its view
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		view = RI_D3D12_SwapchainView( swapchain, index );
+	}
+#endif
 	return view;
 }
 
@@ -723,6 +759,11 @@ struct RITexture_s RISwapchainGetTexture(struct RISwapchain_s *swapchain, uint32
 		texture.mtl.texture = swapchain->mtl.currentTexture; // swapchain-owned drawable texture
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		texture = RI_D3D12_SwapchainTexture( swapchain, index );
+	}
+#endif
 	return texture;
 }
 
@@ -736,6 +777,11 @@ uint32_t RISwapchainGetImageCount( struct RISwapchain_s *swapchain )
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		return 1; // one logical drawable in flight; enough for IsRISwapchainValid and frame pacing
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return RI_D3D12_SwapchainImageCount( swapchain );
 	}
 #endif
 	return 0;

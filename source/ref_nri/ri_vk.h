@@ -46,6 +46,25 @@ static inline VkImageLayout RI_VK_ResourceStateToImageLayout( uint32_t state )
 	return VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
+// Aspect-aware variant for images: when a barrier or attachment covers stencil, the depth states select
+// the stencil-only or combined layouts. COLOR and DEPTH share the mapping above.
+static inline VkImageLayout RI_VK_ResourceStateToImageAspectLayout( uint32_t state, uint8_t aspect )
+{
+	const VkImageLayout layout = RI_VK_ResourceStateToImageLayout( state );
+	if( aspect == RI_BARRIER_ASPECT_STENCIL ) {
+		if( layout == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL )
+			return VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL;
+		if( layout == VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL )
+			return VK_IMAGE_LAYOUT_STENCIL_READ_ONLY_OPTIMAL;
+	} else if( aspect == RI_BARRIER_ASPECT_DEPTH_STENCIL ) {
+		if( layout == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL )
+			return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		if( layout == VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL )
+			return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+	}
+	return layout;
+}
+
 static inline VkAccessFlags2 RI_VK_ResourceStateToAccess( uint32_t state )
 {
 	VkAccessFlags2 access = VK_ACCESS_2_NONE;
@@ -81,10 +100,27 @@ static inline VkAccessFlags2 RI_VK_ResourceStateToAccess( uint32_t state )
 		access |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
 	if( state & RI_RESOURCE_STATE_ACCEL_WRITE )
 		access |= VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+	if( state & RI_RESOURCE_STATE_ACCEL_BUILD_INPUT )
+		access |= VK_ACCESS_2_SHADER_READ_BIT;
 	if( state & RI_RESOURCE_STATE_CLEAR_STORAGE )
 		access |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
 	if( state & RI_RESOURCE_STATE_HOST_READ )
 		access |= VK_ACCESS_2_HOST_READ_BIT;
+	return access;
+}
+
+// Source-side access of a barrier. An ALL_COMMANDS hint waits for work the state doesn't describe, so its
+// writes have to be made available as well.
+static inline VkAccessFlags2 RI_VK_BarrierSourceAccess( uint32_t hint, uint32_t state )
+{
+	VkAccessFlags2 access = RI_VK_ResourceStateToAccess( state );
+	if( hint & RI_BARRIER_STAGE_ALL_COMMANDS )
+		access |= VK_ACCESS_2_MEMORY_WRITE_BIT;
+	// attachment stages only ever write one way, so naming one covers its earlier writes too
+	if( hint & RI_BARRIER_STAGE_COLOR_ATTACHMENT )
+		access |= VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+	if( hint & RI_BARRIER_STAGE_DEPTH_STENCIL )
+		access |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 	return access;
 }
 
@@ -108,6 +144,9 @@ static inline VkPipelineStageFlags2 RI_VK_ResourceStateToStages( uint32_t state 
 		flags |= VK_PIPELINE_STAGE_2_CLEAR_BIT;
 	if( state & RI_RESOURCE_STATE_HOST_READ )
 		flags |= VK_PIPELINE_STAGE_2_HOST_BIT;
+	// Tracing in a shader has to name its stage: that is only legal with the ray query feature enabled.
+	if( state & ( RI_RESOURCE_STATE_ACCEL_READ | RI_RESOURCE_STATE_ACCEL_WRITE | RI_RESOURCE_STATE_ACCEL_BUILD_INPUT ) )
+		flags |= VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
 	// UNDEFINED / PRESENT contribute no stages; that is what RI_BARRIER_STAGE_COLOR_ATTACHMENT exists
 	// to work around on the first barrier after a swapchain acquire.
 	return flags;
@@ -122,6 +161,12 @@ static inline VkPipelineStageFlags2 RI_VK_BarrierStages( uint32_t hint, uint32_t
 {
 	if( hint == RI_BARRIER_STAGE_NONE )
 		return RI_VK_ResourceStateToStages( stateFallback );
+
+	if( hint & RI_BARRIER_STAGE_ALL_COMMANDS ) {
+		// covers every device stage; HOST is the one stage it does not include
+		const bool host = ( hint & RI_BARRIER_STAGE_HOST ) || ( stateFallback & RI_RESOURCE_STATE_HOST_READ );
+		return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | ( host ? VK_PIPELINE_STAGE_2_HOST_BIT : VK_PIPELINE_STAGE_2_NONE );
+	}
 
 	VkPipelineStageFlags2 flags = VK_PIPELINE_STAGE_2_NONE;
 	if( stateFallback & ( RI_RESOURCE_STATE_RENDER_TARGET | RI_RESOURCE_STATE_RENDER_TARGET_READ ) )
@@ -140,6 +185,10 @@ static inline VkPipelineStageFlags2 RI_VK_BarrierStages( uint32_t hint, uint32_t
 	if( stateFallback & RI_RESOURCE_STATE_HOST_READ )
 		flags |= VK_PIPELINE_STAGE_2_HOST_BIT;
 
+	// only a build writes a structure or reads its inputs; ACCEL_READ belongs to whichever stage was named
+	if( ( stateFallback & ( RI_RESOURCE_STATE_ACCEL_WRITE | RI_RESOURCE_STATE_ACCEL_BUILD_INPUT ) ) || ( hint & RI_BARRIER_STAGE_ACCEL_BUILD ) )
+		flags |= VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+
 	if( hint & RI_BARRIER_STAGE_VERTEX )
 		flags |= VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
 	if( hint & RI_BARRIER_STAGE_FRAGMENT )
@@ -156,6 +205,8 @@ static inline VkPipelineStageFlags2 RI_VK_BarrierStages( uint32_t hint, uint32_t
 		flags |= VK_PIPELINE_STAGE_2_CLEAR_BIT;
 	if( hint & RI_BARRIER_STAGE_COLOR_ATTACHMENT )
 		flags |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+	if( hint & RI_BARRIER_STAGE_DEPTH_STENCIL )
+		flags |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 	if( hint & RI_BARRIER_STAGE_HOST )
 		flags |= VK_PIPELINE_STAGE_2_HOST_BIT;
 	return flags;
@@ -178,7 +229,7 @@ static inline void RI_VK_FillColorAttachment( VkRenderingAttachmentInfo *info, s
 	info->sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	info->pNext = NULL;
 	info->imageView = view.vk.image;
-	info->imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	info->imageLayout = RI_VK_ResourceStateToImageAspectLayout( RI_RESOURCE_STATE_RENDER_TARGET, RI_BARRIER_ASPECT_COLOR );
 	info->resolveMode = VK_RESOLVE_MODE_NONE;
 	info->resolveImageView = VK_NULL_HANDLE;
 	info->resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -193,7 +244,7 @@ static inline void RI_VK_FillDepthAttachment( VkRenderingAttachmentInfo *info, s
 	info->sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 	info->pNext = NULL;
 	info->imageView = view.vk.image;
-	info->imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+	info->imageLayout = RI_VK_ResourceStateToImageAspectLayout( RI_RESOURCE_STATE_DEPTH_WRITE, RI_BARRIER_ASPECT_DEPTH );
 	info->resolveMode = VK_RESOLVE_MODE_NONE;
 	info->resolveImageView = VK_NULL_HANDLE;
 	info->resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -211,23 +262,26 @@ static inline void RI_VK_SetObjectName( VkDevice device, VkObjectType type, uint
 	vkSetDebugUtilsObjectNameEXT( device, &nameInfo );
 }
 
-// Orders a render pass that re-opens attachments written by an earlier pass in the same command buffer
-// (LOAD after STORE on the same color/depth image). Dynamic rendering instances aren't implicitly
-// ordered against each other, so without this the load can race the previous pass's store.
-static inline void RI_VK_CmdAttachmentReuseBarrier( VkCommandBuffer cmd )
+// Mid-pass clear of the first colorNum color attachments (clearColor NULL => transparent black) and/or depth.
+static inline void RI_VK_CmdClearAttachments( VkCommandBuffer cmd, VkRect2D rect, uint32_t colorNum, const float clearColor[4], bool clearDepth )
 {
-	const VkPipelineStageFlags2 stages =
-		VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-	VkMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
-	barrier.srcStageMask = stages;
-	barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-	barrier.dstStageMask = stages;
-	barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-							VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-	VkDependencyInfo dependencyInfo = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-	dependencyInfo.memoryBarrierCount = 1;
-	dependencyInfo.pMemoryBarriers = &barrier;
-	vkCmdPipelineBarrier2( cmd, &dependencyInfo );
+	VkClearAttachment attachments[9] = { 0 };
+	uint32_t num = 0;
+	assert( colorNum < Q_ARRAY_COUNT( attachments ) );
+	for( uint32_t i = 0; i < colorNum; i++, num++ ) {
+		attachments[num].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		attachments[num].colorAttachment = i;
+		for( size_t c = 0; c < 4; c++ )
+			attachments[num].clearValue.color.float32[c] = clearColor ? clearColor[c] : 0.0f;
+	}
+	if( clearDepth ) {
+		attachments[num].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+		attachments[num].clearValue.depthStencil.depth = 1.0f;
+		num++;
+	}
+	const VkClearRect clearRect = { .rect = rect, .baseArrayLayer = 0, .layerCount = 1 };
+	if( num > 0 )
+		vkCmdClearAttachments( cmd, num, attachments, 1, &clearRect );
 }
 
 const VkFormat RIFormatToVK(uint32_t format);

@@ -326,7 +326,7 @@ void R_DrawWorldCubemaps( struct FrameState_s *cmd )
 
 			if( R_PushRefInst( &sub ) )
 			{
-				R_InitSubpass( cmd, &sub );
+				R_InitSubpass( cmd, &sub, "Cubemap" );
 
 				// prevent feedback loop on the cube being rendered into
 				group->beingCaptured = true;
@@ -372,6 +372,7 @@ void R_DrawWorldCubemaps( struct FrameState_s *cmd )
 					RICmdImageBarrier( &rsh.device, &sub.handle, &( struct RIImageBarrier_s ){
 						.texture = &group->cube->handle,
 						.before = RI_RESOURCE_STATE_UNDEFINED,
+						.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
 						.after = RI_RESOURCE_STATE_RENDER_TARGET,
 						.aspect = RI_BARRIER_ASPECT_COLOR,
 						.baseLayer = face,
@@ -380,6 +381,7 @@ void R_DrawWorldCubemaps( struct FrameState_s *cmd )
 					RICmdImageBarrier( &rsh.device, &sub.handle, &( struct RIImageBarrier_s ){
 						.texture = &depthTextures[face],
 						.before = RI_RESOURCE_STATE_UNDEFINED,
+						.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
 						.after = RI_RESOURCE_STATE_DEPTH_WRITE,
 						.aspect = RI_BARRIER_ASPECT_DEPTH,
 					} );
@@ -411,7 +413,7 @@ void R_DrawWorldCubemaps( struct FrameState_s *cmd )
 
 				group->beingCaptured = false;
 
-				EndRICmd( &rsh.device, &sub.handle );
+				R_EndSubpass( &sub );
 				R_PopRefInst( &sub );
 			}
 		}

@@ -28,7 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "r_program_cache.h"
 #include "spirv_reflect.h"
-#if ( DEVICE_IMPL_MTL )
+#if ( DEVICE_IMPL_MTL || DEVICE_IMPL_D3D12 )
 	#include <spirv_cross_c.h>
 #endif
 #include <glslang/Include/glslang_c_interface.h>
@@ -41,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "ri_conversion.h"
 #include "ri_conversion_mtl.h"
 #include "ri_mtl.h"
+#include "ri_d3d12.h"
 #include "ri_renderer.h"
 
 #include "../../gameshared/q_arch.h"
@@ -49,6 +50,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "stb_ds.h"
 
 #define MAX_GLSL_PROGRAMS 1024
+
+#if ( DEVICE_IMPL_D3D12 )
+#define R_D3D12_MAX_TABLE_SIZE 128 // descriptors of one kind in one set
+#define R_D3D12_NO_TABLE UINT32_MAX
+#endif
 
 typedef struct {
 	r_glslfeat_t bit;
@@ -61,15 +67,13 @@ trie_t *glsl_cache_trie = NULL;
 /*
  * RP_Init
  */
-#if ( DEVICE_IMPL_VULKAN )
 // Vulkan has no per-attribute default: every vertex shader input needs a description, or the pipeline is invalid
 // (VUID-VkGraphicsPipelineCreateInfo-Input-07904) and the read is undefined. A draw whose VBO lacks an attribute the
 // program statically reads (e.g. a_Color for a constant rgbgen) is given a stride-0 binding into this buffer instead,
 // which supplies the same constant to every vertex, like the GL generic-attribute default (0,0,0,1).
 #define RP_DEFAULT_ATTRIB_STREAM MAX_STREAMS // first binding slot after the real VBO streams
 #define RP_DEFAULT_ATTRIB_STRIDE 16
-static struct RIBuffer_s r_defaultVertexAttribs = {0};
-#endif
+static struct RIBuffer_s r_defaultVertexAttribs = {0}; // Vulkan only
 
 static unsigned int r_numglslprograms;
 static struct glsl_program_s r_glslprograms[MAX_GLSL_PROGRAMS];
@@ -105,8 +109,7 @@ void RP_Init( void )
 {
 	TracyCZoneN( ctx, "RP_Init", 1 );
 	glslang_initialize_process();
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+	if( !RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		const struct RIBufferDesc_s desc = { .size = RP_DEFAULT_ATTRIB_STRIDE * MAX_ATTRIBUTES, .usage = RI_BUFFER_USAGE_VERTEX_BUFFER, .memoryLocation = RI_MEMORY_HOST_UPLOAD };
 		InitRIBuffer( &rsh.device, &desc, &r_defaultVertexAttribs );
 		float *data = RIBufferMappedData( &rsh.device, &r_defaultVertexAttribs );
@@ -123,7 +126,6 @@ void RP_Init( void )
 				memcpy( data + i * 4, zero, sizeof( zero ) );
 		}
 	}
-#endif
 	memset( r_glslprograms, 0, sizeof( r_glslprograms ) );
 	hmfree( r_glslprograms_map );
 	r_glslprograms_map = NULL;
@@ -135,6 +137,9 @@ void RP_Init( void )
 	// opened in RP_PrecachePrograms at the end of this function.
 	RP_InitPipelineCache();
 	RP_SpirvCacheOpen();
+#if ( DEVICE_IMPL_D3D12 )
+	RP_BytecodeCacheOpen();
+#endif
 
 	// register base programs
 	RP_RegisterProgram( GLSL_PROGRAM_TYPE_MATERIAL, DEFAULT_GLSL_MATERIAL_PROGRAM, NULL, NULL, 0, 0 );
@@ -336,14 +341,13 @@ static void RF_DeleteProgram( struct glsl_program_s *program )
 	if( program->deformsKey )
 		R_Free( program->deformsKey );
 
+	for( size_t i = 0; i < PIPELINE_LAYOUT_HASH_SIZE; i++ )
+		FreeRIPipeline( &rsh.device, &program->pipelines[i].ri );
+
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		if( program->vk.pipelineLayout ) {
 			vkDestroyPipelineLayout( rsh.device.vk.device, program->vk.pipelineLayout, NULL );
-		}
-		for( size_t i = 0; i < PIPELINE_LAYOUT_HASH_SIZE; i++ ) {
-			if( program->pipelines[i].vk.handle )
-				vkDestroyPipeline( rsh.device.vk.device, program->pipelines[i].vk.handle, NULL );
 		}
 		for( size_t i = 0; i < R_DESCRIPTOR_SET_MAX; i++ ) {
 			if( program->programDescriptors[i].vk.setLayout ) {
@@ -357,10 +361,6 @@ static void RF_DeleteProgram( struct glsl_program_s *program )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		// Everything below came from a metal-c *_new_* call and is caller-owned; without this a vid_restart
 		// leaks the whole pipeline cache plus one MTLLibrary/MTLFunction pair per stage.
-		for( size_t i = 0; i < PIPELINE_LAYOUT_HASH_SIZE; i++ ) {
-			if( program->pipelines[i].mtl.state )
-				mtlc_render_pipeline_state_release( mtlc_render_pipeline_state_from_id( program->pipelines[i].mtl.state ) );
-		}
 		for( size_t i = 0; i < R_DESCRIPTOR_SET_MAX; i++ ) {
 			if( program->programDescriptors[i].mtl.argBufferIndex != R_MTL_SLOT_UNUSED )
 				FreeDescriptorSetAlloc( &rsh.device, &program->programDescriptors[i].alloc );
@@ -383,6 +383,17 @@ static void RF_DeleteProgram( struct glsl_program_s *program )
 			if( program->mtlStage[i].depthOnlyMsl )
 				R_Free( program->mtlStage[i].depthOnlyMsl );
 		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		for( size_t i = 0; i < R_DESCRIPTOR_SET_MAX; i++ ) {
+			if( program->programDescriptors[i].alloc.descriptorAllocator )
+				FreeDescriptorSetAlloc( &rsh.device, &program->programDescriptors[i].alloc );
+		}
+		RI_D3D12_FreeRootSignature( program->d3d12.rootSignature );
+		for( size_t i = 0; i < GLSL_STAGE_MAX; i++ )
+			free( program->d3d12Stage[i].code );
 	}
 #endif
 	for( size_t i = 0; i < GLSL_STAGE_MAX; i++ ) {
@@ -1091,33 +1102,10 @@ static inline struct pipeline_hash_s *__resolvePipeline( struct glsl_program_s *
 		warned = true;
 	}
 	struct pipeline_hash_s *slot = &program->pipelines[startIndex];
-	#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) && slot->vk.handle ) {
-		struct RIFree_s freeEntry = { .type = RI_FREE_VK_PIPELINE, .vkPipeline = slot->vk.handle };
-		arrpush( R_GetActiveFrameSet()->freeList, freeEntry );
-		slot->vk.handle = VK_NULL_HANDLE;
-	}
-	#endif
-	#if ( DEVICE_IMPL_MTL )
-	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) && slot->mtl.state ) {
-		mtlc_render_pipeline_state_release( mtlc_render_pipeline_state_from_id( slot->mtl.state ) );
-		slot->mtl.state = NULL;
-	}
-	#endif
+	RIDeferFreePipeline( &R_GetActiveFrameSet()->freeList, &slot->ri );
 	slot->hash = hash;
 	return slot;
 }
-
-#if ( DEVICE_IMPL_VULKAN )
-static int __VK_SortVkVertexInputAttributeDescription( const void *a1, const void *a2 )
-{
-	const struct VkVertexInputAttributeDescription *at1 = a1;
-	const struct VkVertexInputAttributeDescription *at2 = a2;
-	// qsort needs a three-way result; returning only 0/1 isn't a valid ordering, so equal pipeline
-	// states could sort (and hash) differently and build duplicate pipelines.
-	return ( at1->location > at2->location ) - ( at1->location < at2->location );
-}
-#endif
 
 #if ( DEVICE_IMPL_MTL )
 // Metal keeps the depth test + write flag in an MTLDepthStencilState object rather than in the
@@ -1159,23 +1147,14 @@ static void __RP_MTLReleaseDepthStates( void )
 void RP_BindPipeline( struct FrameState_s *cmd, struct pipeline_hash_s *pipeline )
 {
 	TracyCZoneN( ctx, "RP_BindPipeline", 1 );
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		vkCmdBindPipeline( cmd->handle.vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->vk.handle );
-		if( pipeline->vk.usesDefaultAttribs )
-			FR_CmdSetVertexBuffer( cmd, RP_DEFAULT_ATTRIB_STREAM, &r_defaultVertexAttribs, 0 );
-	}
-#endif
+	RICmdBindPipeline( &rsh.device, &cmd->handle, &pipeline->ri );
+	if( pipeline->usesDefaultAttribs )
+		FR_CmdSetVertexBuffer( cmd, RP_DEFAULT_ATTRIB_STREAM, &r_defaultVertexAttribs, 0 );
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		if( !mtlc_render_command_encoder_is_nil( cmd->handle.mtl.encoder ) ) {
 			const struct mtlc_render_command_encoder enc = cmd->handle.mtl.encoder;
 			const struct pipeline_desc_s *desc = &cmd->pipeline;
-
-			// A nil state means the program failed to build; skip the bind rather than assert so one bad
-			// shader does not take the frame down.
-			if( pipeline->mtl.state )
-				mtlc_render_command_encoder_set_render_pipeline_state( enc, mtlc_render_pipeline_state_from_id( pipeline->mtl.state ) );
 
 			// Everything below is baked into VkGraphicsPipelineCreateInfo on Vulkan (see RP_ResolvePipeline)
 			// but is encoder state on Metal, which is why it is applied per bind and is deliberately not part
@@ -1204,372 +1183,134 @@ void RP_BindPipeline( struct FrameState_s *cmd, struct pipeline_hash_s *pipeline
 	TracyCZoneEnd( ctx );
 }
 
-static struct pipeline_hash_s *__RP_ResolvePipeline( struct glsl_program_s *program, struct pipeline_desc_s *cmd )
+Q_COMPILE_ASSERT_MSG( MAX_ATTRIBUTES <= RI_MAX_VERTEX_ATTRIBUTES, "attributes don't fit RIGraphicsPipelineDesc_s" );
+Q_COMPILE_ASSERT_MSG( RP_DEFAULT_ATTRIB_STREAM < RI_MAX_VERTEX_BINDINGS, "streams don't fit RIGraphicsPipelineDesc_s" );
+Q_COMPILE_ASSERT_MSG( MAX_COLOR_ATTACHMENTS <= RI_MAX_COLOR_ATTACHMENTS, "color attachments don't fit RIGraphicsPipelineDesc_s" );
+
+// Translates the frontend's draw state into what a pipeline for this program is built from. Returns true
+// when the vertex input includes the default-attribute stream.
+static bool __RP_BuildPipelineDesc( const struct glsl_program_s *program, const struct pipeline_desc_s *cmd, struct RIGraphicsPipelineDesc_s *desc )
 {
-	const enum RICullMode_e cullMode = (enum RICullMode_e)cmd->cullMode;
-	const bool frontFaceCW = FR_PipelineFrontFaceCW( cmd );
-	struct pipeline_hash_s *pipeline = NULL;
-#if ( DEVICE_IMPL_VULKAN )
-	VkVertexInputAttributeDescription vertextbindingDesc[MAX_ATTRIBUTES];
-	VkVertexInputBindingDescription vertexInputStreamsDesc[MAX_STREAMS + 1]; // + the default-attribute stream
 	bool usesDefaultAttribs = false;
-	VkPipelineVertexInputStateCreateInfo vertexInputState = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-	VkFormat colorAttachmentsVK[MAX_COLOR_ATTACHMENTS];
+	memset( desc, 0, sizeof( *desc ) );
+	assert( cmd->numAttribs <= MAX_ATTRIBUTES );
+	assert( cmd->numStreams <= MAX_STREAMS );
+	assert( cmd->numColorsAttachments <= MAX_COLOR_ATTACHMENTS );
 
-	const bool useDepthBias = ( cmd->depthBiasConstant != 0 || cmd->depthBiasSlope != 0 );
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-
-		//	uint32_t attribFlags = 0;
-		assert( cmd->numAttribs <= MAX_ATTRIBUTES );
-		assert( cmd->numStreams <= MAX_STREAMS );
-		assert( cmd->numColorsAttachments <= MAX_COLOR_ATTACHMENTS );
-		if( cmd->numStreams > 0 ) {
-			uint32_t numVertexAttribs = 0;
-			for( size_t i = 0; i < cmd->numAttribs; i++ ) {
-				if( !( ( 1 << cmd->attribs[i].vk.location ) & program->vertexInputMask ) ) {
-					continue;
-				}
-				vertextbindingDesc[numVertexAttribs].offset = cmd->attribs[i].offset;
-				vertextbindingDesc[numVertexAttribs].binding = cmd->attribs[i].streamIndex;
-				vertextbindingDesc[numVertexAttribs].format = RIFormatToVK( cmd->attribs[i].format );
-				vertextbindingDesc[numVertexAttribs].location = cmd->attribs[i].vk.location;
-				numVertexAttribs++;
-			}
-
-			// Locations the program reads that the bound VBO layout doesn't carry are fed from the default stream.
-			uint32_t providedMask = 0;
-			for( uint32_t i = 0; i < numVertexAttribs; i++ )
-				providedMask |= 1u << vertextbindingDesc[i].location;
-			const uint32_t missingMask = program->vertexInputMask & ~providedMask;
-			for( uint32_t location = 0; location < MAX_ATTRIBUTES; location++ ) {
-				if( !( missingMask & ( 1u << location ) ) )
-					continue;
-				vertextbindingDesc[numVertexAttribs].binding = RP_DEFAULT_ATTRIB_STREAM;
-				vertextbindingDesc[numVertexAttribs].location = location;
-				vertextbindingDesc[numVertexAttribs].format = ( program->vertexInputIntMask & ( 1u << location ) ) ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32B32A32_SFLOAT;
-				vertextbindingDesc[numVertexAttribs].offset = location * RP_DEFAULT_ATTRIB_STRIDE;
-				numVertexAttribs++;
+	if( cmd->numStreams > 0 ) {
+		// Only what the shader consumes, in location order so that equal layouts hash the same. Metal also
+		// insists on this: describing a stage_in attribute with no matching shader input is an error there.
+		uint32_t providedMask = 0;
+		const struct frame_cmd_vertex_attrib_s *byLocation[MAX_ATTRIBUTES];
+		for( size_t i = 0; i < cmd->numAttribs; i++ ) {
+			const uint32_t bit = 1u << cmd->attribs[i].vk.location;
+			if( !( bit & program->vertexInputMask ) )
+				continue;
+			assert( !( providedMask & bit ) );
+			providedMask |= bit;
+			byLocation[cmd->attribs[i].vk.location] = &cmd->attribs[i];
+		}
+		for( uint32_t location = 0; location < MAX_ATTRIBUTES; location++ ) {
+			const uint32_t bit = 1u << location;
+			if( providedMask & bit ) {
+				desc->attributes[desc->attributeCount++] = (struct RIVertexAttributeDesc_s){
+					.location = (uint16_t)location,
+					.binding = byLocation[location]->streamIndex,
+					.format = byLocation[location]->format,
+					.offset = byLocation[location]->offset,
+				};
+			} else if( ( program->vertexInputMask & bit ) && !RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+				// Locations the program reads that the bound VBO layout doesn't carry are fed from the default stream.
+				desc->attributes[desc->attributeCount++] = (struct RIVertexAttributeDesc_s){
+					.location = (uint16_t)location,
+					.binding = RP_DEFAULT_ATTRIB_STREAM,
+					.format = ( program->vertexInputIntMask & bit ) ? RI_FORMAT_RGBA32_UINT : RI_FORMAT_RGBA32_SFLOAT,
+					.offset = location * RP_DEFAULT_ATTRIB_STRIDE,
+				};
 				usesDefaultAttribs = true;
 			}
-
-			for( size_t i = 0; i < cmd->numStreams; i++ ) {
-				vertexInputStreamsDesc[i].binding = cmd->streams[i].bindingSlot;
-				vertexInputStreamsDesc[i].stride = cmd->streams[i].stride;
-				vertexInputStreamsDesc[i].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-			}
-			uint32_t numBindings = (uint32_t)cmd->numStreams;
-			if( usesDefaultAttribs ) {
-				vertexInputStreamsDesc[numBindings].binding = RP_DEFAULT_ATTRIB_STREAM;
-				vertexInputStreamsDesc[numBindings].stride = 0; // every vertex reads the same constant
-				vertexInputStreamsDesc[numBindings].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-				numBindings++;
-			}
-			vertexInputState.pVertexAttributeDescriptions = vertextbindingDesc;
-			vertexInputState.vertexAttributeDescriptionCount = numVertexAttribs;
-			vertexInputState.pVertexBindingDescriptions = vertexInputStreamsDesc;
-			vertexInputState.vertexBindingDescriptionCount = numBindings;
-		}
-		qsort( vertextbindingDesc, vertexInputState.vertexAttributeDescriptionCount, sizeof( VkVertexInputAttributeDescription ), __VK_SortVkVertexInputAttributeDescription );
-
-		struct {
-			float depthBiasConstant;
-			float depthBiasClamp;
-			float depthBiasSlope;
-			uint16_t cullMode : 3; // RICullMode_e
-			uint16_t frontFaceCW : 1;
-			uint16_t colorBlendEnabled : 1;
-			uint16_t depthWrite : 1;
-			uint16_t colorWriteMask : 4; // RIColorWriteMask_e
-			uint16_t colorSrcFactor : 5; // RIBlendFactor_e
-			uint16_t colorDstFactor : 5; // RIBlendFactor_e
-			uint16_t topology : 4;		 // RITopology_e
-			uint16_t compareFunc : 4;	 // RICompareFunc_e
-		} encode;
-		memset( &encode, 0, sizeof( encode ) );
-		encode.depthBiasConstant = useDepthBias ? cmd->depthBiasConstant : 0;
-		encode.depthBiasClamp = useDepthBias ? cmd->depthBiasClamp : 0;
-		encode.depthBiasSlope = useDepthBias ? cmd->depthBiasSlope : 0;
-		encode.cullMode = cullMode;
-		encode.frontFaceCW = frontFaceCW;
-		encode.colorBlendEnabled = cmd->colorBlendEnabled;
-		encode.depthWrite = cmd->depthWrite;
-		// The write mask is baked into the pipeline whether or not blending is on (see colorAttachmentDesc
-		// below), so it must be keyed unconditionally: masking it with colorBlendEnabled made a non-blended
-		// GLSTATE_NO_COLORWRITE draw and a normal opaque draw share one slot, and whichever was built first
-		// won. The blend factors, by contrast, are ignored by the GPU when blending is off, so collapsing
-		// them there is correct and keeps the pipeline count down.
-		encode.colorWriteMask = cmd->colorWriteMask;
-		encode.colorSrcFactor = cmd->colorBlendEnabled ? cmd->colorSrcFactor : 0;
-		encode.colorDstFactor = cmd->colorBlendEnabled ? cmd->colorDstFactor : 0;
-		encode.topology = cmd->topology;
-		encode.compareFunc = cmd->compareFunc;
-		for( size_t i = 0; i < cmd->numColorsAttachments; i++ ) {
-			colorAttachmentsVK[i] = RIFormatToVK( cmd->colorAttachments[i] );
 		}
 
-		hash_t hash = HASH_INITIAL_VALUE;
-		hash = hash_data_hsieh( hash, vertextbindingDesc, sizeof( VkVertexInputAttributeDescription ) * vertexInputState.vertexAttributeDescriptionCount );
-		hash = hash_data_hsieh( hash, vertexInputStreamsDesc, sizeof( VkVertexInputBindingDescription ) * vertexInputState.vertexBindingDescriptionCount );
-		hash = hash_data_hsieh( hash, &encode, sizeof( encode ) );
-		hash = hash_data_hsieh( hash, colorAttachmentsVK, sizeof( VkFormat ) * cmd->numColorsAttachments );
-		if( cmd->depthFormat != RI_FORMAT_UNKNOWN )
-			hash = hash_u32( hash, cmd->depthFormat );
+		for( size_t i = 0; i < cmd->numStreams; i++ )
+			desc->bindings[desc->bindingCount++] = (struct RIVertexBindingDesc_s){ .binding = cmd->streams[i].bindingSlot, .stride = cmd->streams[i].stride };
+		if( usesDefaultAttribs )
+			desc->bindings[desc->bindingCount++] = (struct RIVertexBindingDesc_s){ .binding = RP_DEFAULT_ATTRIB_STREAM, .stride = 0 };
+	}
 
-		pipeline = __resolvePipeline( program, hash );
-		assert( pipeline );
-		if( pipeline->vk.handle ) {
-			return pipeline; // pipeline is present in slot
-		}
+	desc->topology = cmd->topology;
+	// On Metal these are encoder state, applied on every RP_BindPipeline. Leaving them out keeps them out of
+	// the hash, where they would only multiply identical MTLRenderPipelineStates.
+	if( !RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		desc->cullMode = cmd->cullMode;
+		desc->frontFaceCW = FR_PipelineFrontFaceCW( cmd );
+		desc->depthBiasEnable = ( cmd->depthBiasConstant != 0 || cmd->depthBiasSlope != 0 );
+		desc->depthBiasConstant = cmd->depthBiasConstant;
+		desc->depthBiasClamp = cmd->depthBiasClamp;
+		desc->depthBiasSlope = cmd->depthBiasSlope;
+		desc->depthCompare = cmd->compareFunc;
+		desc->depthWrite = cmd->depthWrite;
+	}
+
+	// GLSTATE blend modes come from glBlendFunc, which applies the same factor pair to alpha as to RGB
+	desc->blendEnable = cmd->colorBlendEnabled;
+	desc->srcColor = desc->srcAlpha = cmd->colorSrcFactor;
+	desc->dstColor = desc->dstAlpha = cmd->colorDstFactor;
+	// The write mask is baked in whether or not blending is on, so it is always part of the key: a
+	// non-blended GLSTATE_NO_COLORWRITE draw must not share a slot with a normal opaque one.
+	desc->colorWriteMask = cmd->colorWriteMask;
+
+	desc->colorCount = cmd->numColorsAttachments;
+	for( size_t i = 0; i < cmd->numColorsAttachments; i++ )
+		desc->colorFormats[i] = cmd->colorAttachments[i];
+	desc->depthFormat = cmd->depthFormat;
+
+	RINormalizeGraphicsPipelineDesc( desc );
+	return usesDefaultAttribs;
+}
+
+static struct pipeline_hash_s *__RP_ResolvePipeline( struct glsl_program_s *program, struct pipeline_desc_s *cmd )
+{
+	struct RIGraphicsPipelineDesc_s desc;
+	const bool usesDefaultAttribs = __RP_BuildPipelineDesc( program, cmd, &desc );
+
+	struct pipeline_hash_s *pipeline = __resolvePipeline( program, RIHashGraphicsPipelineDesc( HASH_INITIAL_VALUE, &desc ) );
+	assert( pipeline );
+	if( IsRIPipelineValid( &pipeline->ri ) )
+		return pipeline; // already built
+
+	struct RIGraphicsPipelineInit_s init = { .desc = &desc, .name = program->name };
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		init.vk.layout = program->vk.pipelineLayout;
+		init.vk.cache = RP_PipelineCache();
+		init.vk.vertexSpirv = program->shaderBin[GLSL_STAGE_VERTEX].bin;
+		init.vk.vertexSpirvSize = program->shaderBin[GLSL_STAGE_VERTEX].size;
+		init.vk.fragmentSpirv = program->shaderBin[GLSL_STAGE_FRAGMENT].bin;
+		init.vk.fragmentSpirvSize = program->shaderBin[GLSL_STAGE_FRAGMENT].size;
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		{
-			(void)cullMode; // encoder state on Metal, applied in RP_BindPipeline
-			(void)frontFaceCW; // likewise
-			// Metal folds blend state, colour write mask and attachment formats into the pipeline object, so
-			// they are all part of the cache key. Cull mode, depth bias and the depth test/write flags are
-			// encoder state on Metal (applied on every RP_BindPipeline) and deliberately are NOT hashed here:
-			// keying them would only multiply identical MTLRenderPipelineStates.
-			hash_t hash = HASH_INITIAL_VALUE;
-			for( size_t i = 0; i < cmd->numAttribs; i++ ) {
-				hash = hash_u32( hash, cmd->attribs[i].vk.location );
-				hash = hash_u32( hash, cmd->attribs[i].offset );
-				hash = hash_u32( hash, cmd->attribs[i].format );
-				hash = hash_u32( hash, cmd->attribs[i].streamIndex );
-			}
-			for( size_t i = 0; i < cmd->numStreams; i++ ) {
-				hash = hash_u32( hash, cmd->streams[i].stride );
-				hash = hash_u32( hash, cmd->streams[i].bindingSlot );
-			}
-			for( size_t i = 0; i < cmd->numColorsAttachments; i++ )
-				hash = hash_u32( hash, cmd->colorAttachments[i] );
-			hash = hash_u32( hash, cmd->depthFormat );
-			hash = hash_u32( hash, cmd->colorBlendEnabled );
-			hash = hash_u32( hash, cmd->colorWriteMask );
-			hash = hash_u32( hash, cmd->colorSrcFactor );
-			hash = hash_u32( hash, cmd->colorDstFactor );
-			hash = hash_u32( hash, cmd->topology );
-
-			pipeline = __resolvePipeline( program, hash );
-			assert( pipeline );
-			if( pipeline->mtl.state )
-				return pipeline; // pipeline is present in slot
-
-			if( mtlc_function_is_nil( program->mtlStage[GLSL_STAGE_VERTEX].fn ) ) {
-				// The program failed to cross-compile; the empty slot keeps callers from retrying every draw.
-				return pipeline;
-			}
-
-			struct mtlc_vertex_descriptor vertexDesc = mtlc_vertex_descriptor_new();
-			struct mtlc_vertex_attribute_descriptor_array attrArray = mtlc_vertex_descriptor_attributes( vertexDesc );
-			struct mtlc_vertex_buffer_layout_descriptor_array layoutArray = mtlc_vertex_descriptor_layouts( vertexDesc );
-			for( size_t i = 0; i < cmd->numAttribs; i++ ) {
-				// Attributes the shader does not consume must be left out: MSL only declares the inputs it
-				// uses, and describing a stage_in attribute with no matching shader input is a pipeline error.
-				if( !( ( 1u << cmd->attribs[i].vk.location ) & program->vertexInputMask ) )
-					continue;
-				struct mtlc_vertex_attribute_descriptor attr = mtlc_vertex_attribute_descriptor_array_object( attrArray, cmd->attribs[i].vk.location );
-				mtlc_vertex_attribute_descriptor_set_format( attr, RIFormatToMTLVertex( cmd->attribs[i].format ) );
-				mtlc_vertex_attribute_descriptor_set_offset( attr, cmd->attribs[i].offset );
-				mtlc_vertex_attribute_descriptor_set_buffer_index( attr, R_MTL_VERTEX_BUFFER_BASE + cmd->attribs[i].streamIndex );
-			}
-			for( size_t i = 0; i < cmd->numStreams; i++ ) {
-				struct mtlc_vertex_buffer_layout_descriptor layout =
-					mtlc_vertex_buffer_layout_descriptor_array_object( layoutArray, R_MTL_VERTEX_BUFFER_BASE + cmd->streams[i].bindingSlot );
-				mtlc_vertex_buffer_layout_descriptor_set_stride( layout, cmd->streams[i].stride );
-				mtlc_vertex_buffer_layout_descriptor_set_step_function( layout, MTLC_VERTEX_STEP_FUNCTION_PER_VERTEX );
-				mtlc_vertex_buffer_layout_descriptor_set_step_rate( layout, 1 );
-			}
-
-			struct mtlc_render_pipeline_descriptor desc = mtlc_render_pipeline_descriptor_init();
-			mtlc_render_pipeline_descriptor_set_vertex_function( desc, program->mtlStage[GLSL_STAGE_VERTEX].fn );
-			// A pass with no colour attachment (shadow maps) must use the fragment variant with the colour
-			// outputs stripped: Metal rejects a fragment function that writes color(0) into an Invalid
-			// attachment format, where Vulkan just discards the write. Fall back to the full function only
-			// when the variant could not be built, so the failure is reported once at pipeline creation
-			// rather than hidden.
-			const bool depthOnly = ( cmd->numColorsAttachments == 0 );
-			bool usedDepthOnlyVariant = false;
-			{
-				const struct shader_mtl_stage_s *frag = &program->mtlStage[GLSL_STAGE_FRAGMENT];
-				struct mtlc_function fragFn = frag->fn;
-				if( depthOnly && !mtlc_function_is_nil( frag->depthOnlyFn ) ) {
-					fragFn = frag->depthOnlyFn;
-					usedDepthOnlyVariant = true;
-				}
-				if( !mtlc_function_is_nil( fragFn ) )
-					mtlc_render_pipeline_descriptor_set_fragment_function( desc, fragFn );
-			}
-			mtlc_render_pipeline_descriptor_set_vertex_descriptor( desc, vertexDesc );
-
-			struct mtlc_render_pipeline_color_attachment_descriptor_array colorArray = mtlc_render_pipeline_descriptor_color_attachments( desc );
-			for( size_t i = 0; i < cmd->numColorsAttachments; i++ ) {
-				struct mtlc_render_pipeline_color_attachment_descriptor att = mtlc_render_pipeline_color_attachment_descriptor_array_object( colorArray, i );
-				mtlc_render_pipeline_color_attachment_descriptor_set_pixel_format( att, RIFormatToMTL( cmd->colorAttachments[i] ) );
-				mtlc_render_pipeline_color_attachment_descriptor_set_write_mask( att, RIColorWriteMaskToMTL( cmd->colorWriteMask ) );
-				mtlc_render_pipeline_color_attachment_descriptor_set_blending_enabled( att, cmd->colorBlendEnabled );
-				if( cmd->colorBlendEnabled ) {
-					const enum mtlc_blend_factor src = RIBlendFactorToMTL( cmd->colorSrcFactor );
-					const enum mtlc_blend_factor dst = RIBlendFactorToMTL( cmd->colorDstFactor );
-					mtlc_render_pipeline_color_attachment_descriptor_set_rgb_blend_factors( att, src, dst );
-					mtlc_render_pipeline_color_attachment_descriptor_set_alpha_blend_factors( att, src, dst );
-					mtlc_render_pipeline_color_attachment_descriptor_set_blend_operations( att, MTLC_BLEND_OPERATION_ADD, MTLC_BLEND_OPERATION_ADD );
-				}
-			}
-			if( cmd->depthFormat != RI_FORMAT_UNKNOWN )
-				mtlc_render_pipeline_descriptor_set_depth_attachment_pixel_format( desc, RIFormatToMTL( cmd->depthFormat ) );
-
-			// Mirrors the vkSetDebugUtilsObjectNameEXT call in the VK arm; without it every pipeline shows up
-			// unnamed in an Xcode GPU capture.
-			if( program->name )
-				mtlc_render_pipeline_descriptor_set_label( desc, ns_string_from_utf8( program->name ) );
-
-			struct ns_error err = ns_error_from_id( NULL );
-			struct mtlc_render_pipeline_state state = mtlc_device_new_render_pipeline_state( rsh.device.mtl.device, desc, &err );
-			// `desc` came from _init, so it is caller-owned and has to go back on both paths. The vertex
-			// descriptor does not: mtlc_vertex_descriptor_new returns an autoreleased object.
-			mtlc_render_pipeline_descriptor_release( desc );
-			if( mtlc_render_pipeline_state_is_nil( state ) ) {
-				Com_Printf( S_COLOR_YELLOW "MTLRenderPipelineState failed (%s): %s\n", program->name ? program->name : "<unnamed>",
-							ns_error_is_nil( err ) ? "unknown" : ns_string_utf8( ns_error_localized_description( err ) ) );
-				return pipeline;
-			}
-			pipeline->mtl.state = state.obj;
-			if( depthOnly )
-				ri.Com_DPrintf( "Metal: depth-only pipeline for %s uses %s\n", program->name ? program->name : "<unnamed>",
-								usedDepthOnlyVariant ? "the stripped-output fragment variant" : "the FULL fragment function (variant unavailable)" );
-			// compareFunc/depthWrite are not part of this slot's key (see the comment above), so the depth-stencil
-			// object cannot live on the pipeline -- a later draw reusing this slot with different depth state
-			// would inherit the first draw's. It is resolved from a shared cache in RP_BindPipeline instead.
-			return pipeline;
-		}
+		// A pass with no colour attachment (shadow maps) must use the fragment variant with the colour
+		// outputs stripped: Metal rejects a fragment function that writes color(0) into an Invalid
+		// attachment format, where Vulkan just discards the write. Fall back to the full function only
+		// when the variant could not be built, so the failure is reported at pipeline creation.
+		const struct shader_mtl_stage_s *frag = &program->mtlStage[GLSL_STAGE_FRAGMENT];
+		init.mtl.vertexFn = program->mtlStage[GLSL_STAGE_VERTEX].fn;
+		init.mtl.fragmentFn = ( desc.colorCount == 0 && !mtlc_function_is_nil( frag->depthOnlyFn ) ) ? frag->depthOnlyFn : frag->fn;
 	}
 #endif
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		{
-			uint32_t numModules = 0;
-			VkShaderModule modules[4] = { 0 };
-			VkPipelineRenderingCreateInfo pipelineRenderingCreateInfo = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
-			pipelineRenderingCreateInfo.colorAttachmentCount = cmd->numColorsAttachments;
-			pipelineRenderingCreateInfo.pColorAttachmentFormats = colorAttachmentsVK;
-			pipelineRenderingCreateInfo.depthAttachmentFormat = RIFormatToVK( cmd->depthFormat );
-			pipelineRenderingCreateInfo.stencilAttachmentFormat = GetRIFormatProps( cmd->depthFormat )->isStencil ? RIFormatToVK( cmd->depthFormat ) : VK_FORMAT_UNDEFINED;
-			VkPipelineShaderStageCreateInfo stageCreateInfo[4] = { 0 };
-			VkGraphicsPipelineCreateInfo pipelineCreateInfo = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-			pipelineCreateInfo.pNext = &pipelineRenderingCreateInfo;
-			pipelineCreateInfo.pStages = stageCreateInfo;
-			pipelineCreateInfo.basePipelineIndex = -1;
-			pipelineCreateInfo.layout = program->vk.pipelineLayout;
-
-			if( program->shaderBin[GLSL_STAGE_VERTEX].bin && program->shaderBin[GLSL_STAGE_FRAGMENT].bin ) {
-				pipelineCreateInfo.stageCount = 2;
-				const VkShaderModuleCreateInfo vertModuleCreateInfo = {
-					VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-					NULL,
-					(VkShaderModuleCreateFlags)0,
-					(size_t)program->shaderBin[GLSL_STAGE_VERTEX].size,
-					(const uint32_t *)program->shaderBin[GLSL_STAGE_VERTEX].bin,
-				};
-				vkCreateShaderModule( rsh.device.vk.device, &vertModuleCreateInfo, NULL, &modules[numModules] );
-				stageCreateInfo[0] =
-					(VkPipelineShaderStageCreateInfo){ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = modules[numModules], .pName = "main" };
-				numModules++;
-
-				const VkShaderModuleCreateInfo fragModuleCreateInfo = {
-					VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-					NULL,
-					(VkShaderModuleCreateFlags)0,
-					(size_t)program->shaderBin[GLSL_STAGE_FRAGMENT].size,
-					(const uint32_t *)program->shaderBin[GLSL_STAGE_FRAGMENT].bin,
-				};
-				vkCreateShaderModule( rsh.device.vk.device, &fragModuleCreateInfo, NULL, &modules[numModules] );
-				stageCreateInfo[1] = (VkPipelineShaderStageCreateInfo){
-					.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = modules[numModules], .pName = "main" };
-				numModules++;
-			} else {
-				assert( false && "failed to resolve bin" );
-			}
-			pipelineCreateInfo.pVertexInputState = &vertexInputState;
-
-			VkPipelineColorBlendAttachmentState colorAttachmentDesc[MAX_COLOR_ATTACHMENTS] = { 0 };
-			for( size_t i = 0; i < cmd->numColorsAttachments; i++ ) {
-				colorAttachmentDesc[i].blendEnable = cmd->colorBlendEnabled;
-				colorAttachmentDesc[i].srcColorBlendFactor = ri_vk_RIBlendFactorToVK( cmd->colorSrcFactor );
-				colorAttachmentDesc[i].dstColorBlendFactor = ri_vk_RIBlendFactorToVK( cmd->colorDstFactor );
-				colorAttachmentDesc[i].colorBlendOp = VK_BLEND_OP_ADD;
-				// GLSTATE blend modes come from glBlendFunc, which applies the same factor pair to alpha as to
-				// RGB; leaving these zero-initialised (VK_BLEND_FACTOR_ZERO) wrote alpha = 0 on every blended
-				// draw with GLSTATE_ALPHAWRITE. The Metal arm sets alpha = colour factors for the same reason.
-				colorAttachmentDesc[i].srcAlphaBlendFactor = colorAttachmentDesc[i].srcColorBlendFactor;
-				colorAttachmentDesc[i].dstAlphaBlendFactor = colorAttachmentDesc[i].dstColorBlendFactor;
-				colorAttachmentDesc[i].alphaBlendOp = VK_BLEND_OP_ADD;
-				colorAttachmentDesc[i].colorWriteMask = ri_vk_RIColorWriteMaskToVK( cmd->colorWriteMask );
-			}
-
-			VkPipelineColorBlendStateCreateInfo colorBlendState = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-			if( cmd->numColorsAttachments > 0 ) {
-				colorBlendState.attachmentCount = cmd->numColorsAttachments;
-				colorBlendState.pAttachments = colorAttachmentDesc;
-				pipelineCreateInfo.pColorBlendState = &colorBlendState;
-			}
-
-			VkPipelineViewportStateCreateInfo viewportState = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-			pipelineCreateInfo.pViewportState = &viewportState;
-
-			VkPipelineInputAssemblyStateCreateInfo inputAssemblyState = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-			inputAssemblyState.topology = ri_vk_RITopologyToVK( cmd->topology );
-			pipelineCreateInfo.pInputAssemblyState = &inputAssemblyState;
-
-			uint32_t dynamicStateNum = 0;
-			VkDynamicState dynamicStates[16];
-			dynamicStates[dynamicStateNum++] = VK_DYNAMIC_STATE_VIEWPORT;
-			dynamicStates[dynamicStateNum++] = VK_DYNAMIC_STATE_SCISSOR;
-			VkPipelineDynamicStateCreateInfo dynamicState = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-			dynamicState.dynamicStateCount = dynamicStateNum;
-			dynamicState.pDynamicStates = dynamicStates;
-			pipelineCreateInfo.pDynamicState = &dynamicState;
-
-			VkPipelineMultisampleStateCreateInfo multisampleState = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-			multisampleState.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-			pipelineCreateInfo.pMultisampleState = &multisampleState;
-
-			VkPipelineRasterizationStateCreateInfo rasterizationState = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-			rasterizationState.polygonMode = VK_POLYGON_MODE_FILL;
-			rasterizationState.cullMode = ri_vk_RICullModeToVK( cullMode );
-			rasterizationState.frontFace = frontFaceCW ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
-			rasterizationState.depthBiasEnable = useDepthBias ? VK_TRUE : VK_FALSE;
-			rasterizationState.depthBiasConstantFactor = cmd->depthBiasConstant;
-			rasterizationState.depthBiasClamp = cmd->depthBiasClamp;
-			rasterizationState.depthBiasSlopeFactor = cmd->depthBiasSlope;
-			rasterizationState.lineWidth = 1.0f;
-			pipelineCreateInfo.pRasterizationState = &rasterizationState;
-
-			VkPipelineDepthStencilStateCreateInfo depthStencilState = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
-			depthStencilState.depthTestEnable = cmd->compareFunc != RI_COMPARE_NONE;
-			depthStencilState.depthWriteEnable = cmd->depthWrite;
-			depthStencilState.depthCompareOp = ri_vk_RICompareOpToVK( cmd->compareFunc );
-			depthStencilState.minDepthBounds = 0.0f;
-			depthStencilState.maxDepthBounds = 1.0f;
-			pipelineCreateInfo.pDepthStencilState = &depthStencilState;
-
-			VK_WrapResult( vkCreateGraphicsPipelines( rsh.device.vk.device, RP_PipelineCache(), 1, &pipelineCreateInfo, NULL, &pipeline->vk.handle ) );
-			pipeline->vk.usesDefaultAttribs = usesDefaultAttribs;
-			if( vkSetDebugUtilsObjectNameEXT ) {
-				VkDebugUtilsObjectNameInfoEXT debugName = { VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, NULL, VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipeline->vk.handle, program->name };
-				VK_WrapResult( vkSetDebugUtilsObjectNameEXT( rsh.device.vk.device, &debugName ) );
-			}
-
-			for( size_t i = 0; i < numModules; i++ ) {
-				vkDestroyShaderModule( rsh.device.vk.device, modules[i], NULL );
-			}
-		}
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		init.d3d12.rootSignature = program->d3d12.rootSignature;
+		init.d3d12.vertexCode = program->d3d12Stage[GLSL_STAGE_VERTEX].code;
+		init.d3d12.vertexCodeSize = program->d3d12Stage[GLSL_STAGE_VERTEX].size;
+		init.d3d12.fragmentCode = program->d3d12Stage[GLSL_STAGE_FRAGMENT].code;
+		init.d3d12.fragmentCodeSize = program->d3d12Stage[GLSL_STAGE_FRAGMENT].size;
 	}
 #endif
-
+	InitRIGraphicsPipeline( &rsh.device, &init, &pipeline->ri );
+	pipeline->usesDefaultAttribs = usesDefaultAttribs;
 	return pipeline;
 }
 
@@ -1632,6 +1373,15 @@ void RP_BindPushConstant( struct RIDevice_s *device, struct FrameState_s *cmd, s
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		if( program->d3d12.pushConstantSize > 0 ) {
+			assert( len <= program->d3d12.pushConstantSize );
+			assert( ( len % 4 ) == 0 );
+			RI_D3D12_CmdPushConstants( &cmd->handle, program->d3d12.rootSignature, program->d3d12.pushConstantParam, data, (uint32_t)len );
+		}
+	}
+#endif
 	TracyCZoneEnd( ctx );
 }
 
@@ -1656,6 +1406,93 @@ static bool __DescriptorOffsetOutOfRange( const struct glsl_program_s *program, 
 	}
 	return true;
 }
+
+#if ( DEVICE_IMPL_MTL || DEVICE_IMPL_D3D12 )
+// The descriptor the caller supplied for one element of one reflected binding, or NULL. registerOffset
+// addresses an array element; it is 0 for a scalar binding.
+static const struct RIDescriptor_s *__RP_FindSuppliedDescriptor( const struct glsl_program_s *program, const struct descriptor_reflection_s *refl,
+																 struct glsl_descriptor_binding_s *bindings, size_t numDescriptorData, uint32_t element )
+{
+	// hash 0 means the descriptor has no name in the SPIR-V (an anonymous uniform block), so no call site
+	// can ever address it -- it always takes the default.
+	if( refl->hash == 0 )
+		return NULL;
+	for( size_t i = 0; i < numDescriptorData; i++ ) {
+		if( bindings[i].handle.hash != refl->hash || bindings[i].registerOffset != element )
+			continue;
+		if( RI_IsEmptyDescriptor( &bindings[i].descriptor ) || __DescriptorOffsetOutOfRange( program, refl, &bindings[i] ) )
+			continue;
+		return &bindings[i].descriptor;
+	}
+	return NULL;
+}
+#endif
+
+#if ( DEVICE_IMPL_D3D12 )
+// What an entry the frontend did not fill reads. A recycled table still holds its previous contents, so every
+// entry is written.
+static const struct RIDescriptor_s *__RP_D3D12DefaultDescriptor( const struct descriptor_reflection_s *refl )
+{
+	const image_t *fallback = refl->d3d12Kind == RI_D3D12_BIND_TEXTURE_CUBE ? rsh.whiteCubemapTexture : rsh.whiteTexture;
+	if( !fallback || refl->d3d12Kind == RI_D3D12_BIND_CONSTANT_BUFFER )
+		return NULL; // a null descriptor, reads as zero
+	return refl->d3d12Kind == RI_D3D12_BIND_SAMPLER ? &fallback->samplerBinding : &fallback->binding;
+}
+
+static uint8_t __RP_D3D12KindFromRIType( enum RIDescriptorType_e type, uint8_t declared )
+{
+	switch( type ) {
+		case RI_DESCRIPTOR_TYPE_SAMPLER:
+			return RI_D3D12_BIND_SAMPLER;
+		case RI_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+			return RI_D3D12_BIND_CONSTANT_BUFFER;
+		case RI_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+			// the runtime type doesn't tell a cube from a flat texture
+			return declared == RI_D3D12_BIND_TEXTURE_CUBE ? RI_D3D12_BIND_TEXTURE_CUBE : RI_D3D12_BIND_TEXTURE;
+		default:
+			break;
+	}
+	return RI_D3D12_BIND_NONE;
+}
+
+// Fills the tables of one set. False when a table has no room or a sampler has nothing to fall back on.
+static bool __RP_D3D12WriteSet( const struct glsl_program_s *program, uint32_t setIndex, struct glsl_descriptor_binding_s *bindings, size_t numDescriptorData, struct descriptor_set_slot_s *slot )
+{
+	const struct glsl_program_descriptor_s *programDesc = &program->programDescriptors[setIndex];
+	struct RID3D12DescriptorWrite_s resources[R_D3D12_MAX_TABLE_SIZE] = { 0 };
+	const struct RIDescriptor_s *samplers[R_D3D12_MAX_TABLE_SIZE] = { 0 };
+	for( size_t r = 0; r < program->numDescriptorReflections; r++ ) {
+		const struct descriptor_reflection_s *refl = &program->descriptorReflection[r];
+		if( refl->set != setIndex )
+			continue;
+		const uint32_t count = refl->dimCount ? refl->dimCount : 1;
+		// An array element nobody filled borrows one that was, which has the type the shader expects.
+		const struct RIDescriptor_s *anySupplied = NULL;
+		for( uint32_t element = 0; element < count && !anySupplied; element++ )
+			anySupplied = __RP_FindSuppliedDescriptor( program, refl, bindings, numDescriptorData, element );
+		for( uint32_t element = 0; element < count; element++ ) {
+			const struct RIDescriptor_s *d = __RP_FindSuppliedDescriptor( program, refl, bindings, numDescriptorData, element );
+			if( !d )
+				d = anySupplied;
+			// RIDescriptor_s is a union: writing one as another kind would copy an unrelated handle.
+			const bool matches = !d || __RP_D3D12KindFromRIType( (enum RIDescriptorType_e)d->type, refl->d3d12Kind ) == refl->d3d12Kind;
+			assert( matches );
+			if( !d || !matches )
+				d = __RP_D3D12DefaultDescriptor( refl );
+			if( refl->d3d12Kind == RI_D3D12_BIND_SAMPLER )
+				samplers[refl->d3d12Offset + element] = d;
+			else
+				resources[refl->d3d12Offset + element] = (struct RID3D12DescriptorWrite_s){ .kind = refl->d3d12Kind, .descriptor = d };
+		}
+	}
+	if( programDesc->d3d12.resourceNum ) {
+		if( slot->d3d12.resourceOffset == R_D3D12_NO_TABLE )
+			return false;
+		RI_D3D12_WriteResourceTable( &rsh.device, slot->d3d12.resourceOffset, resources, programDesc->d3d12.resourceNum );
+	}
+	return !programDesc->d3d12.samplerNum || RI_D3D12_ResolveSamplerTable( &rsh.device, samplers, programDesc->d3d12.samplerNum, &slot->d3d12.samplerOffset );
+}
+#endif
 
 #if ( DEVICE_IMPL_MTL )
 // The Metal binding class a runtime descriptor type belongs to -- the counterpart of __RP_MTLBindClass,
@@ -1714,25 +1551,6 @@ static struct RIDescriptor_s __RP_MTLDefaultDescriptor( const struct descriptor_
 			break;
 	}
 	return (struct RIDescriptor_s){ 0 };
-}
-
-// The descriptor the caller supplied for one element of one reflected binding, or NULL. registerOffset
-// addresses an array element; it is 0 for a scalar binding.
-static const struct RIDescriptor_s *__RP_MTLFindSupplied( const struct glsl_program_s *program, const struct descriptor_reflection_s *refl,
-														  struct glsl_descriptor_binding_s *bindings, size_t numDescriptorData, uint32_t element )
-{
-	// hash 0 means the descriptor has no name in the SPIR-V (an anonymous uniform block), so no call site
-	// can ever address it -- it always takes the default.
-	if( refl->hash == 0 )
-		return NULL;
-	for( size_t i = 0; i < numDescriptorData; i++ ) {
-		if( bindings[i].handle.hash != refl->hash || bindings[i].registerOffset != element )
-			continue;
-		if( RI_IsEmptyDescriptor( &bindings[i].descriptor ) || __DescriptorOffsetOutOfRange( program, refl, &bindings[i] ) )
-			continue;
-		return &bindings[i].descriptor;
-	}
-	return NULL;
 }
 
 // Record a resource an argument buffer now points at, so it can be declared resident. Samplers are not
@@ -1961,9 +1779,9 @@ void RP_BindDescriptorSets( struct RIDevice_s *device, struct FrameState_s *cmd,
 							// element at all falls back to the generic default.
 							const struct RIDescriptor_s *anySupplied = NULL;
 							for( uint32_t element = 0; element < count && !anySupplied; element++ )
-								anySupplied = __RP_MTLFindSupplied( program, refl, bindings, numDescriptorData, element );
+								anySupplied = __RP_FindSuppliedDescriptor( program, refl, bindings, numDescriptorData, element );
 							for( uint32_t element = 0; element < count; element++ ) {
-								const struct RIDescriptor_s *supplied = __RP_MTLFindSupplied( program, refl, bindings, numDescriptorData, element );
+								const struct RIDescriptor_s *supplied = __RP_FindSuppliedDescriptor( program, refl, bindings, numDescriptorData, element );
 								if( !supplied )
 									supplied = anySupplied;
 								const struct RIDescriptor_s fallback = supplied ? (struct RIDescriptor_s){ 0 } : __RP_MTLDefaultDescriptor( refl );
@@ -2032,6 +1850,34 @@ void RP_BindDescriptorSets( struct RIDevice_s *device, struct FrameState_s *cmd,
 						mtlc_render_command_encoder_set_fragment_buffer( enc, result.set->mtl.buffer, offset, programDesc->mtl.argBufferIndex );
 				}
 			}
+		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		for( uint32_t setIndex = 0; setIndex < R_DESCRIPTOR_SET_MAX; setIndex++ ) {
+			struct glsl_program_descriptor_s *programDesc = &program->programDescriptors[setIndex];
+			if( !programDesc->alloc.descriptorAllocator )
+				continue; // the shaders don't use it
+			hash_t hash = HASH_INITIAL_VALUE;
+			for( size_t i = 0; i < numDescriptorData; i++ ) {
+				const struct descriptor_reflection_s *refl = __ReflectDescriptorSet( program, &bindings[i].handle );
+				if( !refl || refl->set != setIndex || RI_IsEmptyDescriptor( &bindings[i].descriptor ) || __DescriptorOffsetOutOfRange( program, refl, &bindings[i] ) )
+					continue;
+				hash = hash_u64( hash, refl->hash );
+				assert( bindings[i].descriptor.cookie != 0 ); // the cookie can't be 0
+				hash = hash_u64( hash, bindings[i].descriptor.cookie );
+				hash = hash_u64( hash, bindings[i].registerOffset );
+			}
+			struct descriptor_set_result_s result = ResolveDescriptorSet( &rsh.device, &programDesc->alloc, rsh.frameSetCount, hash );
+			if( !result.found )
+				result.set->d3d12.valid = __RP_D3D12WriteSet( program, setIndex, bindings, numDescriptorData, result.set );
+			if( !result.set->d3d12.valid )
+				continue;
+			if( programDesc->d3d12.resourceNum )
+				RI_D3D12_CmdBindResourceTable( &cmd->handle, program->d3d12.rootSignature, programDesc->d3d12.resourceParam, result.set->d3d12.resourceOffset );
+			if( programDesc->d3d12.samplerNum )
+				RI_D3D12_CmdBindSamplerTable( &cmd->handle, program->d3d12.rootSignature, programDesc->d3d12.samplerParam, result.set->d3d12.samplerOffset );
 		}
 	}
 #endif
@@ -2769,6 +2615,255 @@ static bool __RP_MTLBuildLibraries( struct glsl_program_s *program, const glsl_p
 
 #endif // DEVICE_IMPL_MTL
 
+#if ( DEVICE_IMPL_D3D12 )
+
+// One pool is a block of the shader visible heap, cut into DESCRIPTOR_MAX_SIZE tables. Samplers aren't part of
+// it: that heap is too small for a table per set, so equal ones are shared by the backend.
+void _d3d12__descriptorSetAlloc( struct RIDevice_s *device, struct DescriptorSetAllocator *alloc )
+{
+	const struct glsl_program_descriptor_s *programDescriptor = Q_CONTAINER_OF( alloc, struct glsl_program_descriptor_s, alloc );
+	const uint32_t stride = programDescriptor->d3d12.resourceNum;
+	struct descriptor_pool_alloc_slot_s poolSlot = { 0 };
+	uint32_t base = 0;
+	const bool allocated = stride > 0 && RI_D3D12_AllocDescriptors( device, stride * DESCRIPTOR_MAX_SIZE, &poolSlot.d3d12.allocation, &base );
+	if( allocated )
+		arrpush( alloc->pools, poolSlot );
+
+	// the caller expects slots either way; one without a table is never bound
+	for( size_t i = 0; i < DESCRIPTOR_MAX_SIZE; i++ ) {
+		struct descriptor_set_slot_s *slot = AllocDescriptorsetSlot( alloc );
+		slot->d3d12.resourceOffset = allocated ? base + (uint32_t)i * stride : R_D3D12_NO_TABLE;
+		arrpush( alloc->reservedSlots, slot );
+	}
+}
+
+static uint8_t __RP_D3D12BindKind( const SpvReflectDescriptorBinding *binding )
+{
+	switch( binding->descriptor_type ) {
+		case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
+			return RI_D3D12_BIND_SAMPLER;
+		case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+			return binding->image.dim == SpvDimCube ? RI_D3D12_BIND_TEXTURE_CUBE : RI_D3D12_BIND_TEXTURE;
+		case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+			return RI_D3D12_BIND_CONSTANT_BUFFER;
+		default:
+			break;
+	}
+	return RI_D3D12_BIND_NONE;
+}
+
+// Fills what the Vulkan path gets from its own reflection, places every descriptor in its set's tables, and
+// makes the root signature for them.
+static bool __RP_D3D12ReflectProgram( struct glsl_program_s *program )
+{
+	const char *name = program->name ? program->name : "<unnamed>";
+	bool error = false;
+
+	for( size_t stage = 0; stage < GLSL_STAGE_MAX && !error; stage++ ) {
+		const struct shader_bin_data_s *bin = &program->shaderBin[stage];
+		if( !bin->bin || bin->size == 0 )
+			continue;
+		SpvReflectShaderModule module = { 0 };
+		if( spvReflectCreateShaderModule( bin->size, bin->bin, &module ) != SPV_REFLECT_RESULT_SUCCESS ) {
+			Com_Printf( S_COLOR_YELLOW "SPIRV-Reflect failed for %s stage %d\n", name, (int)stage );
+			error = true;
+			break;
+		}
+
+		if( module.push_constant_block_count > 1 ) {
+			Com_Printf( S_COLOR_YELLOW "Push constant count is greater than 1, only supporting 1 push constant\n" );
+			error = true;
+		} else if( module.push_constant_block_count == 1 ) {
+			program->hasPushConstant = true;
+			program->d3d12.pushConstantSize = Q_MAX( program->d3d12.pushConstantSize, module.push_constant_blocks[0].size );
+		}
+
+		if( stage == GLSL_STAGE_VERTEX ) {
+			for( uint32_t i = 0; i < module.input_variable_count; i++ ) {
+				const SpvReflectInterfaceVariable *input = module.input_variables[i];
+				// Built-ins report location ~0u and are not real vertex attributes.
+				if( input->location >= MAX_ATTRIBUTES )
+					continue;
+				program->vertexInputMask |= ( 1u << input->location );
+				if( input->type_description && ( input->type_description->type_flags & SPV_REFLECT_TYPE_FLAG_INT ) )
+					program->vertexInputIntMask |= ( 1u << input->location );
+			}
+		}
+
+		for( uint32_t b = 0; b < module.descriptor_binding_count && !error; b++ ) {
+			const SpvReflectDescriptorBinding *binding = &module.descriptor_bindings[b];
+			assert( binding->set < R_DESCRIPTOR_SET_MAX );
+			assert( binding->array.dims_count <= 1 ); // not going to handle multi-dim arrays
+			const uint8_t kind = __RP_D3D12BindKind( binding );
+			if( kind == RI_D3D12_BIND_NONE ) {
+				Com_Printf( S_COLOR_YELLOW "%s: unsupported descriptor type %d on D3D12 (%s)\n", name, (int)binding->descriptor_type, binding->name ? binding->name : "" );
+				error = true;
+				break;
+			}
+			// (set, binding) identifies it: an anonymous uniform block has no name
+			bool known = false;
+			for( size_t r = 0; r < program->numDescriptorReflections && !known; r++ )
+				known = program->descriptorReflection[r].set == binding->set && program->descriptorReflection[r].baseRegisterIndex == binding->binding;
+			if( known )
+				continue; // both stages use it
+
+			struct glsl_program_descriptor_s *programDesc = &program->programDescriptors[binding->set];
+			uint16_t *tableNum = kind == RI_D3D12_BIND_SAMPLER ? &programDesc->d3d12.samplerNum : &programDesc->d3d12.resourceNum;
+			const uint32_t count = Q_MAX( binding->count, 1 );
+			if( program->numDescriptorReflections >= PIPELINE_REFLECTION_HASH_SIZE || *tableNum + count > R_D3D12_MAX_TABLE_SIZE ) {
+				Com_Printf( S_COLOR_YELLOW "%s: too many descriptors\n", name );
+				error = true;
+				break;
+			}
+			struct descriptor_reflection_s *refl = &program->descriptorReflection[program->numDescriptorReflections++];
+			memset( refl, 0, sizeof( *refl ) );
+			refl->hash = Create_DescriptorHandle( binding->name ).hash;
+			refl->set = binding->set;
+			refl->baseRegisterIndex = binding->binding;
+			refl->isArray = binding->count > 1;
+			refl->dimCount = count;
+			refl->d3d12Kind = kind;
+			refl->d3d12Offset = *tableNum;
+			*tableNum += (uint16_t)count;
+		}
+		spvReflectDestroyShaderModule( &module );
+	}
+	if( error )
+		return false;
+
+	struct RID3D12BindingDesc_s bindings[PIPELINE_REFLECTION_HASH_SIZE];
+	for( size_t r = 0; r < program->numDescriptorReflections; r++ ) {
+		const struct descriptor_reflection_s *refl = &program->descriptorReflection[r];
+		bindings[r] = (struct RID3D12BindingDesc_s){ .kind = refl->d3d12Kind, .set = refl->set, .binding = refl->baseRegisterIndex, .count = refl->dimCount };
+	}
+	const struct RID3D12RootSignatureDesc_s rootDesc = {
+		.bindings = bindings,
+		.bindingNum = (uint32_t)program->numDescriptorReflections,
+		.pushConstantSize = program->d3d12.pushConstantSize,
+		.pushConstantSpace = R_DESCRIPTOR_SET_MAX, // after the sets
+		.name = name,
+	};
+	struct RID3D12RootLayout_s layout;
+	program->d3d12.rootSignature = RI_D3D12_CreateRootSignature( &rsh.device, &rootDesc, &layout );
+	if( !program->d3d12.rootSignature )
+		return false;
+	program->d3d12.pushConstantParam = layout.pushConstantParam;
+	for( uint32_t set = 0; set < R_DESCRIPTOR_SET_MAX; set++ ) {
+		struct glsl_program_descriptor_s *programDesc = &program->programDescriptors[set];
+		programDesc->d3d12.resourceParam = layout.resourceParam[set];
+		programDesc->d3d12.samplerParam = layout.samplerParam[set];
+		if( programDesc->d3d12.resourceNum || programDesc->d3d12.samplerNum ) {
+			programDesc->alloc.descriptorAllocator = _d3d12__descriptorSetAlloc;
+			programDesc->alloc.framesInFlight = NUMBER_FRAMES_FLIGHT;
+		}
+	}
+	return true;
+}
+
+// SPIR-V -> HLSL. Returns an R_Malloc'ed string, or NULL. SPIRV-Cross keeps binding and set as register and
+// space, and names stage inputs and outputs TEXCOORD<location>.
+static char *__RP_D3D12CompileToHLSL( const struct glsl_program_s *program, glsl_program_stage_t stage )
+{
+	const struct shader_bin_data_s *bin = &program->shaderBin[stage];
+	spvc_context context = NULL;
+	spvc_parsed_ir ir = NULL;
+	spvc_compiler compiler = NULL;
+	spvc_compiler_options options = NULL;
+	const char *source = NULL;
+	char *hlsl = NULL;
+	const spvc_hlsl_root_constants push = { .start = 0, .end = program->d3d12.pushConstantSize, .binding = 0, .space = R_DESCRIPTOR_SET_MAX };
+
+	if( spvc_context_create( &context ) != SPVC_SUCCESS )
+		return NULL;
+	if( spvc_context_parse_spirv( context, (const SpvId *)bin->bin, bin->size / sizeof( uint32_t ), &ir ) == SPVC_SUCCESS &&
+		spvc_context_create_compiler( context, SPVC_BACKEND_HLSL, ir, SPVC_CAPTURE_MODE_TAKE_OWNERSHIP, &compiler ) == SPVC_SUCCESS &&
+		spvc_compiler_create_compiler_options( compiler, &options ) == SPVC_SUCCESS &&
+		spvc_compiler_options_set_uint( options, SPVC_COMPILER_OPTION_HLSL_SHADER_MODEL, 51 ) == SPVC_SUCCESS &&
+		spvc_compiler_install_compiler_options( compiler, options ) == SPVC_SUCCESS &&
+		( push.end == 0 || spvc_compiler_hlsl_set_root_constants_layout( compiler, &push, 1 ) == SPVC_SUCCESS ) &&
+		spvc_compiler_compile( compiler, &source ) == SPVC_SUCCESS && source ) {
+		hlsl = R_CopyString( source );
+	} else {
+		Com_Printf( S_COLOR_YELLOW "SPIR-V to HLSL failed (%s stage %d): %s\n", program->name ? program->name : "<unnamed>", (int)stage, spvc_context_get_last_error_string( context ) );
+	}
+	spvc_context_destroy( context );
+	return hlsl;
+}
+
+// The semantic index a line of an interface struct declares, or -1. name gets the member's name.
+static int __RP_D3D12ParseVarying( const char *line, char *name, size_t nameSize )
+{
+	static const char semantic[] = " : TEXCOORD";
+	const char *end = strchr( line, '\n' );
+	const char *found = strstr( line, semantic );
+	if( !found || ( end && found > end ) )
+		return -1;
+	const char *begin = found;
+	while( begin > line && begin[-1] != ' ' )
+		begin--;
+	Q_snprintfz( name, nameSize, "%.*s", (int)( found - begin ), begin );
+	return atoi( found + sizeof( semantic ) - 1 );
+}
+
+// Blanks the lines from the one text points into up to its end.
+static void __RP_D3D12BlankLine( char *text )
+{
+	while( *text && *text != '\n' )
+		*text++ = ' ';
+}
+
+// The registers of stage inputs and outputs follow from their position in these structs, and D3D12 wants both
+// stages to agree. An output the pixel shader doesn't read, which Vulkan is fine with, would shift everything
+// after it, so it is taken out.
+static void __RP_D3D12TrimVertexOutputs( char *vertex, const char *pixel )
+{
+	uint64_t used = 0;
+	char name[128];
+	const char *in = strstr( pixel, "struct SPIRV_Cross_Input\n" );
+	for( ; in && *in && *in != '}'; in = strchr( in, '\n' ), in = in ? in + 1 : NULL ) {
+		const int index = __RP_D3D12ParseVarying( in, name, sizeof( name ) );
+		if( index >= 0 && index < 64 )
+			used |= 1ull << index;
+	}
+	char *out = strstr( vertex, "struct SPIRV_Cross_Output\n" );
+	for( ; out && *out && *out != '}'; out = strchr( out, '\n' ), out = out ? out + 1 : NULL ) {
+		const int index = __RP_D3D12ParseVarying( out, name, sizeof( name ) );
+		if( index < 0 || index >= 64 || ( used & ( 1ull << index ) ) )
+			continue;
+		__RP_D3D12BlankLine( out );
+		char assignment[160];
+		Q_snprintfz( assignment, sizeof( assignment ), "    stage_output.%s =", name );
+		char *write = strstr( out, assignment );
+		if( write )
+			__RP_D3D12BlankLine( write );
+	}
+}
+
+static bool __RP_D3D12CompileStages( struct glsl_program_s *program )
+{
+	const char *name = program->name ? program->name : "<unnamed>";
+	char *vertex = __RP_D3D12CompileToHLSL( program, GLSL_STAGE_VERTEX );
+	char *pixel = __RP_D3D12CompileToHLSL( program, GLSL_STAGE_FRAGMENT );
+	struct shader_d3d12_stage_s *vs = &program->d3d12Stage[GLSL_STAGE_VERTEX];
+	struct shader_d3d12_stage_s *ps = &program->d3d12Stage[GLSL_STAGE_FRAGMENT];
+	bool ok = false;
+	if( vertex && pixel ) {
+		__RP_D3D12TrimVertexOutputs( vertex, pixel );
+		ok = RP_BytecodeCacheCompile( vertex, name, "vs_5_1", &vs->code, &vs->size ) && RP_BytecodeCacheCompile( pixel, name, "ps_5_1", &ps->code, &ps->size );
+#if !defined( NDEBUG )
+		if( ok )
+			RI_D3D12_CheckLinkage( vs->code, vs->size, ps->code, ps->size, name );
+#endif
+	}
+	if( vertex )
+		R_Free( vertex );
+	if( pixel )
+		R_Free( pixel );
+	return ok;
+}
+
+#endif // DEVICE_IMPL_D3D12
+
 struct glsl_program_s *RP_RegisterProgram( int type, const char *name, const char *deformsKey, const deformv_t *deforms, int numDeforms, r_glslfeat_t features )
 {
 	TracyCZoneN( ctx, "RP_RegisterProgram", 1 );
@@ -3029,6 +3124,13 @@ struct glsl_program_s *RP_RegisterProgram( int type, const char *name, const cha
 			else if( !__RP_MTLBuildLibraries( program, (const glsl_program_stage_t[]){ GLSL_STAGE_VERTEX, GLSL_STAGE_FRAGMENT }, 2 ) )
 				error = true;
 		}
+	}
+#endif
+
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		if( !error && ( !__RP_D3D12ReflectProgram( program ) || !__RP_D3D12CompileStages( program ) ) )
+			error = true;
 	}
 #endif
 
@@ -3309,14 +3411,15 @@ void RP_Shutdown( void )
 	struct glsl_program_s *program;
 	TracyCZoneN( ctx, "RP_Shutdown", 1 );
 
-#if ( DEVICE_IMPL_VULKAN )
 	FreeRIBuffer( &rsh.device, &r_defaultVertexAttribs );
 	memset( &r_defaultVertexAttribs, 0, sizeof( r_defaultVertexAttribs ) );
-#endif
 
 	// must run before the delete loop below frees shaderBin and zeroes r_numglslprograms
 	RP_StorePrecacheList();
 	RP_StorePipelineCache();
+#if ( DEVICE_IMPL_D3D12 )
+	RP_BytecodeCacheStore();
+#endif
 
 	for( i = 0, program = r_glslprograms; i < r_numglslprograms; i++, program++ ) {
 		RF_DeleteProgram( program );

@@ -75,14 +75,8 @@ enum
 typedef struct image_s
 {
 	struct RITexture_s handle;
-	union {
-    #if(DEVICE_IMPL_VULKAN)
-    struct {
-    	struct VmaAllocation_T* vmaAlloc;
-    } vk;
-    #endif
-	};
 	uint8_t mipNum;
+	uint8_t uploadedLayers; // bit per layer (cube face) that has had its contents uploaded
 	struct RITextureView_s view;         // first-class view (carries the cookie folded into `binding`)
 	struct RIDescriptor_s binding;       // sampled-image descriptor built from `view`
 	struct RIDescriptor_s samplerBinding; // sampler descriptor built (once) from the shared sampler cache

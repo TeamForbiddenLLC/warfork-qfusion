@@ -53,6 +53,13 @@ struct RIDescriptor_s {
 			uint64_t range;
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			uint64_t cpuHandle;  // images and samplers: descriptor to copy into the set
+			uint64_t gpuAddress; // buffers and acceleration structures
+			uint64_t range;
+		} d3d12;
+#endif
 	};
 };
 
@@ -71,23 +78,42 @@ struct RISampler_s {
 			void *sampler; // MTLSamplerState (metal-c sampler binding added in the descriptor phase)
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			uint64_t cpuHandle;
+		} d3d12;
+#endif
 	};
 };
 
-// Acceleration structure — plumbing only for now (no create path in warfork yet); present so the
-// AS descriptor builder + bind-path write case match the reference design for forward compatibility.
+enum RIAccelStructureType_e {
+	RI_ACCEL_STRUCTURE_TYPE_BOTTOM_LEVEL,
+	RI_ACCEL_STRUCTURE_TYPE_TOP_LEVEL,
+};
+
+// Owns its memory. Created and built through ri_accel.h.
 struct RIAccelStructure_s {
-	hash_t cookie;
+	hash_t cookie; // 0 => not created
+	uint32_t flags; // RIAccelBuildBits_e it was created with
+	uint8_t type;   // RIAccelStructureType_e
 	union {
 #if ( DEVICE_IMPL_VULKAN )
 		struct {
 			VkAccelerationStructureKHR handle;
+			VkDeviceAddress deviceAddress;
+			struct RIBuffer_s storage;
 		} vk;
 #endif
 #if ( DEVICE_IMPL_MTL )
 		struct {
-			void *handle; // MTLAccelerationStructure (plumbing only; no create path yet)
+			struct mtlc_acceleration_structure structure;
+			uint64_t resourceId; // what instances refer to it by
 		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RIBuffer_s storage; // the structure is this buffer; its gpuAddress identifies it
+		} d3d12;
 #endif
 	};
 };

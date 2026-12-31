@@ -7,11 +7,12 @@
 #include <assert.h>
 
 #include "ri_types.h"
+#include "ri_format.h"
 #include "ri_pipeline.h"
 
 #if DEVICE_IMPL_MTL
 
-static inline struct mtlc_viewport RIToMTLViewport( struct RIViewport_s *in )
+static inline struct mtlc_viewport RIToMTLViewport( const struct RIViewport_s *in )
 {
 	// Metal's viewport is top-left origin with a y-down framebuffer, the opposite of the GL/Vulkan
 	// bottom-left convention RI defaults to. When the caller does not request bottom-left, the values
@@ -26,7 +27,7 @@ static inline struct mtlc_viewport RIToMTLViewport( struct RIViewport_s *in )
 	return out;
 }
 
-static inline struct mtlc_scissor_rect RIToMTLScissorRect( struct RIRect_s *in )
+static inline struct mtlc_scissor_rect RIToMTLScissorRect( const struct RIRect_s *in )
 {
 	struct mtlc_scissor_rect out;
 	out.x = in->x;

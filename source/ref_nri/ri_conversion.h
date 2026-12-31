@@ -17,7 +17,7 @@ static inline enum RIVendor_e VendorFromID(uint32_t vendorID) {
 
 #if DEVICE_IMPL_VULKAN
 
-static inline VkRect2D RIToVKRect2D(struct RIRect_s* in) {
+static inline VkRect2D RIToVKRect2D( const struct RIRect_s *in ) {
 	VkRect2D out;
 	out.extent.width = in->width;
 	out.extent.height = in->height;
@@ -36,7 +36,7 @@ static inline VkRect2D RIViewportToRect2D( struct RIViewport_s *in )
 	return out;
 }
 
-static inline VkViewport RIToVKViewport(struct RIViewport_s* in) {
+static inline VkViewport RIToVKViewport( const struct RIViewport_s *in ) {
 	VkViewport out;
 	out.x = in->x;
 	out.y = in->y;

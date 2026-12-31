@@ -79,7 +79,7 @@ enum r_mtl_tex_dim_e {
 // Vertex streams live at the top of the MSL buffer index space so they can never collide with the
 // descriptor buffers assigned from 0 upwards. Metal guarantees 31 buffer bind points per stage, and
 // MAX_STREAMS is 8, so 16..23 is comfortably inside the guarantee with room for descriptors below.
-#define R_MTL_VERTEX_BUFFER_BASE 16
+#define R_MTL_VERTEX_BUFFER_BASE RI_MTL_VERTEX_BUFFER_BASE
 
 // Sets that become argument buffers are pinned to MSL buffer indices from 0 upward, densely, in set
 // order. This has to be *low*: SPIRV-Cross emits the argument-buffer arguments first and then does
@@ -287,6 +287,16 @@ struct glsl_program_descriptor_s {
 				uint8_t argBufferIndex; // MSL buffer index the table binds at; R_MTL_SLOT_UNUSED == discrete
 			} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+			struct {
+				// A set is one table of buffers and textures and one of samplers, in the order of the
+				// program's descriptorReflection.
+				uint16_t resourceNum;
+				uint16_t samplerNum;
+				uint8_t resourceParam; // root parameter, only meaningful when the count isn't 0
+				uint8_t samplerParam;
+			} d3d12;
+#endif
 		};
 		struct DescriptorSetAllocator alloc;
 		uint16_t samplerMaxNum;
@@ -321,6 +331,13 @@ struct glsl_program_s {
 			uint32_t pushConstantSize;
 			uint8_t pushConstantSlot[GLSL_STAGE_MAX];
 		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct ID3D12RootSignature *rootSignature;
+			uint32_t pushConstantSize;
+			uint8_t pushConstantParam; // root parameter
+		} d3d12;
 #endif
 	};
 
@@ -367,22 +384,19 @@ struct glsl_program_s {
 		struct mtlc_argument_encoder argEncoder[R_DESCRIPTOR_SET_MAX];
 	} mtlStage[GLSL_STAGE_MAX];
 #endif
+
+#if ( DEVICE_IMPL_D3D12 )
+	// What D3DCompile made of the stage's SPIR-V, by way of HLSL.
+	struct shader_d3d12_stage_s {
+		void *code;
+		size_t size;
+	} d3d12Stage[GLSL_STAGE_MAX];
+#endif
 	
 	struct pipeline_hash_s {
 		uint64_t hash;
-		union {
-#if ( DEVICE_IMPL_VULKAN )
-			struct {
-				VkPipeline handle;
-				bool usesDefaultAttribs; // vertex input includes the stride-0 default-attribute stream (see RP_DefaultAttribStream)
-			} vk;
-#endif
-#if ( DEVICE_IMPL_MTL )
-			struct {
-				void *state; // MTLRenderPipelineState (built from SPIRV-Cross MSL)
-			} mtl;
-#endif
-		};
+		struct RIPipeline_s ri;
+		bool usesDefaultAttribs; // vertex input includes the stride-0 default-attribute stream (see RP_DEFAULT_ATTRIB_STREAM)
 	} pipelines[PIPELINE_LAYOUT_HASH_SIZE];
 
 	struct glsl_program_descriptor_s programDescriptors[R_DESCRIPTOR_SET_MAX];
@@ -403,6 +417,10 @@ struct glsl_program_s {
 		uint8_t mtlSlot[GLSL_STAGE_MAX];   // MSL index within the class below
 		uint8_t mtlClass;                  // enum r_mtl_bind_class_e
 		uint8_t mtlTexDim;                 // enum r_mtl_tex_dim_e; only meaningful for R_MTL_BIND_TEXTURE
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		uint8_t d3d12Kind; // enum RID3D12BindKind_e
+		uint16_t d3d12Offset; // first element, in the set's resource or sampler table
 #endif
 	} descriptorReflection[PIPELINE_REFLECTION_HASH_SIZE];
 };

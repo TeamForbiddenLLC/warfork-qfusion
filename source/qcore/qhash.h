@@ -121,7 +121,7 @@ static inline hash_t hash_data_hsieh( hash_t hash, const void *buf, size_t len )
                        +(uint32_t)(((const uint8_t *)(d))[0]) )
 #endif
 	uint32_t tmp = 0;
-	const unsigned char *s = buf;
+	const unsigned char *s = (const unsigned char *)buf;
 
 	if( len <= 0 || buf == NULL ) {
 		return hash;

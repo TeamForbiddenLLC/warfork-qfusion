@@ -31,14 +31,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "ri_renderer.h"
 #include "ri_vk.h"
 #include "ri_mtl.h"
+#include "ri_d3d12.h"
 
 #if ( DEVICE_IMPL_MTL )
 // The game drives its own main loop (no Cocoa run loop), so nothing drains the thread's autorelease pool.
 // Each frame is wrapped in an explicit pool: CAMetalDrawables from nextDrawable are autoreleased, and
 // without draining they are never returned to the layer's drawable pool, so nextDrawable eventually blocks
 // forever (the classic CAMetalLayer starvation hang). Push at frame begin, pop at frame end.
-extern void *objc_autoreleasePoolPush( void );
-extern void objc_autoreleasePoolPop( void * );
 static void *s_mtlFramePool = NULL;
 #endif
 
@@ -154,6 +153,19 @@ static void __R_CreateSwapchainAttachments()
 			rsh.depthTextures[i].mtl.texture = depth;
 			rsh.depthTextures[i].mtl.fmt = RIFormatToMTL( RI_FORMAT_D32_SFLOAT );
 			rsh.depthView[i].mtl.texture = depth;
+		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		assert( RISwapchainGetImageCount( &rsh.swapchain ) > 0 );
+		rsh.swapchainAttachmentNum = RISwapchainGetImageCount( &rsh.swapchain );
+		const struct RITextureDesc_s depthDesc = { .width = rsh.swapchain.width, .height = rsh.swapchain.height, .format = RI_FORMAT_D32_SFLOAT, .usage = RI_USAGE_DEPTH_STENCIL_ATTACHMENT };
+		for( uint32_t i = 0; i < rsh.swapchainAttachmentNum; i++ ) {
+			RI_PogoBufferInit( &rsh.device, &rsh.pogoBuffer[i], rsh.swapchain.width, rsh.swapchain.height, POGO_BUFFER_TEXTURE_FORMAT );
+			if( InitRITexture( &rsh.device, &depthDesc, &rsh.depthTextures[i] ) != RI_SUCCESS ||
+				InitRITextureView( &rsh.device, &depthDesc, &rsh.depthTextures[i], &rsh.depthView[i] ) != RI_SUCCESS )
+				ri.Com_Error( ERR_FATAL, "D3D12: could not create the swapchain depth buffer" );
 		}
 	}
 #endif
@@ -276,6 +288,9 @@ rserr_t RF_Init( const char *applicationName, const char *screenshotPrefix, int 
 #if ( DEVICE_IMPL_MTL )
 	backendInit.api = RI_DEVICE_API_MTL;
 	backendInit.mtl.enableValidationLayer = enableValidation;
+#elif ( DEVICE_IMPL_D3D12 )
+	backendInit.api = RI_DEVICE_API_D3D12;
+	backendInit.d3d12.enableValidationLayer = enableValidation;
 #else
 	backendInit.api = RI_DEVICE_API_VK;
 	backendInit.vk.enableValidationLayer = enableValidation;
@@ -311,6 +326,7 @@ rserr_t RF_Init( const char *applicationName, const char *screenshotPrefix, int 
 	}
 	struct RIDeviceDesc_s deviceInit = { 0 };
 	deviceInit.physicalAdapter = &physicalAdapters[selectedAdapterIdx];
+	deviceInit.enableAccelStructures = r_accelStructures->integer != 0;
 	InitRIDevice( &deviceInit, &rsh.device );
 
 	rf.applicationName = R_CopyString( applicationName );
@@ -321,6 +337,8 @@ rserr_t RF_Init( const char *applicationName, const char *screenshotPrefix, int 
 	win_init_t winInit = {
 #if ( DEVICE_IMPL_MTL )
 		.backend = VID_WINDOW_METAL,
+#elif ( DEVICE_IMPL_D3D12 )
+		.backend = VID_WINDOW_D3D12,
 #else
 		.backend = VID_WINDOW_VULKAN,
 #endif
@@ -472,6 +490,7 @@ void RF_Shutdown( bool verbose )
 	Cmd_RemoveCommand( "shaderlist" );
 	Cmd_RemoveCommand( "glslprogramlist" );
 	Cmd_RemoveCommand( "cinlist" );
+	Cmd_RemoveCommand( "ri_selftest" );
 
 	// kill volatile data
 	RI_FreeResourceUploader( &rsh.device, &rsh.uploader );
@@ -479,6 +498,7 @@ void RF_Shutdown( bool verbose )
 	// drain any in-flight frame work before tearing the timeline down
 	RITimelineWait( &rsh.device, &rsh.frameTimeline, RITimelinePending( &rsh.frameTimeline ) );
 	FreeRITimeline( &rsh.device, &rsh.frameTimeline );
+	FreeRIGpuProfiler( &rsh.device, &rsh.gpuProfiler );
 	FreeRICommandRingBuffer( &rsh.device, &rsh.graphicsCmdRing );
 
 	R_DestroyVolatileAssets();
@@ -508,9 +528,7 @@ void RF_Shutdown( bool verbose )
 	for( size_t i = 0; i < NUMBER_FRAMES_FLIGHT; i++ ) {
 		struct r_frame_set_s *frameSet = &rsh.frameSets[i];
 		FreeRIScratchAlloc( &rsh.device, &frameSet->uboScratchAlloc );
-		for( size_t i = 0; i < arrlen( frameSet->freeList ); i++ ) {
-			FreeRIFree( &rsh.device, &frameSet->freeList[i] );
-		}
+		RIDrainFreeList( &rsh.device, &frameSet->freeList );
 		arrfree( frameSet->freeList );
 		memset( frameSet, 0, sizeof( struct r_frame_set_s ) );
 	}
@@ -583,6 +601,46 @@ static void RF_CheckCvars( void )
 	TracyCZoneEnd( ctx );
 }
 
+// Reports the newest finished frame and opens the profiler for this one. The caller has already waited for
+// this frame set's previous submit, so its queries are free to reuse.
+static void __R_GpuProfilerBeginFrame( void )
+{
+	if( !r_gpuProfiler->integer )
+		return;
+
+	if( rsh.gpuProfiler.numSlots == 0 ) {
+		InitRIGpuProfiler( &rsh.device, NUMBER_FRAMES_FLIGHT, &rsh.gpuProfiler );
+		if( !rsh.gpuProfiler.enabled )
+			Com_Printf( S_COLOR_YELLOW "r_gpuProfiler: GPU timestamps are not supported on this device\n" );
+	}
+
+	RIGpuProfilerResolve( &rsh.device, &rsh.gpuProfiler, RITimelineCompleted( &rsh.device, &rsh.frameTimeline ) );
+
+	const unsigned int time = ri.Sys_Milliseconds();
+	if( time - rsh.gpuProfilerPrintTime >= 1000 ) {
+		rsh.gpuProfilerPrintTime = time;
+		if( rsh.gpuProfiler.resultsTimeline )
+			Com_Printf( "GPU frame %.2f ms, idle gap %.2f ms\n", rsh.gpuProfiler.frameMs, rsh.gpuProfiler.gapMs );
+		if( r_gpuProfiler->integer > 1 ) {
+			for( size_t i = 0; i < arrlen( rsh.gpuProfiler.results ); i++ ) {
+				const struct RIGpuPassTiming_s *pass = &rsh.gpuProfiler.results[i];
+				Com_Printf( "  %*s%-16s %.3f ms\n", (int)pass->depth * 2, "", pass->name, pass->ms );
+			}
+		}
+		struct RIMemoryStats_s mem;
+		if( RIQueryMemoryStats( &rsh.device, &mem ) ) {
+			const double toMiB = 1.0 / ( 1024.0 * 1024.0 );
+			Com_Printf( "VRAM %.0f / %.0f MiB, system %.0f / %.0f MiB, allocator %.0f MiB used of %.0f MiB held%s\n", mem.localUsage * toMiB, mem.localBudget * toMiB,
+						mem.nonLocalUsage * toMiB, mem.nonLocalBudget * toMiB, mem.allocatorAllocationBytes * toMiB, mem.allocatorBlockBytes * toMiB,
+						mem.estimated ? " (estimated)" : "" );
+		}
+	}
+
+	// the submit in RF_EndFrame takes the next timeline value
+	RIGpuProfilerBeginFrame( &rsh.device, &rsh.gpuProfiler, rsh.frameSetCount % NUMBER_FRAMES_FLIGHT, RITimelinePending( &rsh.frameTimeline ) + 1 );
+	RIGpuProfilerBeginScope( &rsh.device, &rsh.gpuProfiler, &rsh.primary.cmds[0], "Frame" );
+}
+
 void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 {
 	TracyCZoneN( ctx, "RF_BeginFrame", 1 );
@@ -611,6 +669,16 @@ void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 	}
 #endif
 
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		const int swapInterval = ( r_swapinterval->integer || forceVsync ) ? 1 : 0;
+		if( swapInterval != rf.swapInterval ) {
+			rf.swapInterval = swapInterval;
+			RISwapchainSetVsync( &rsh.swapchain, swapInterval != 0 );
+		}
+	}
+#endif
+
 	AdvanceRICommandRingBuffer(&rsh.graphicsCmdRing);
 
 	// run cinematic passes on shaders
@@ -620,101 +688,71 @@ void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 	arrsetlen( rsh.secondary, 0 );
 	rsh.primary = GetRICommandRingElement(&rsh.device, &rsh.graphicsCmdRing, 1);
 	WaitRICommandRingElement(&rsh.device, &rsh.primary);
+	if( !RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		// No per-element fences on Metal and D3D12: wait for the frame that last used this frame set instead. Everything
+		// recycled below (free list, uniform scratch, profiler samples) depends on it.
+		const uint64_t nextValue = RITimelinePending( &rsh.frameTimeline ) + 1;
+		if( nextValue > NUMBER_FRAMES_FLIGHT )
+			RITimelineWait( &rsh.device, &rsh.frameTimeline, nextValue - NUMBER_FRAMES_FLIGHT );
+	}
 	ResetRIPool(&rsh.device, rsh.primary.pool);
 	BeginRICmd(&rsh.device, &rsh.primary.cmds[0]);
 	rsh.frameActive = true;
+	__R_GpuProfilerBeginFrame();
 
 	memset( &rsh.frame, 0, sizeof( rsh.frame ) ); // reset the primary cmd buffer
 	rsh.frame.handle = rsh.primary.cmds[0];
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+#if ( DEVICE_IMPL_VULKAN || DEVICE_IMPL_D3D12 )
+	if( !RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		{
-			for( size_t i = 0; i < arrlen( activeSet->freeList ); i++ ) {
-				FreeRIFree( &rsh.device, &activeSet->freeList[i] );
-			}
-			arrsetlen( activeSet->freeList, 0 );
+			RIDrainFreeList( &rsh.device, &activeSet->freeList );
 			RIResetScratchAlloc( &rsh.device, &activeSet->uboScratchAlloc );
 			rsh.swapchainIndex = RISwapchainAcquireNextTexture( &rsh.device, &rsh.swapchain );
-			if( rsh.swapchain.vk.acquireFailed && rsh.swapchain.vk.outOfDate ) {
-				// Rebuild and retry once so an ordinary resize doesn't cost a frame.
-				__R_RebuildSwapchain();
-				if( !rsh.swapchain.vk.outOfDate )
-					rsh.swapchainIndex = RISwapchainAcquireNextTexture( &rsh.device, &rsh.swapchain );
+#if ( DEVICE_IMPL_VULKAN )
+			if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+				if( rsh.swapchain.vk.acquireFailed && rsh.swapchain.vk.outOfDate ) {
+					// Rebuild and retry once so an ordinary resize doesn't cost a frame.
+					__R_RebuildSwapchain();
+					if( !rsh.swapchain.vk.outOfDate )
+						rsh.swapchainIndex = RISwapchainAcquireNextTexture( &rsh.device, &rsh.swapchain );
+				}
+				if( rsh.swapchain.vk.acquireFailed ) {
+					// Still no image: record the frame into an image we own. The submit skips the acquire wait
+					// and the present, so nothing reaches the screen, but nothing touches an unowned image either.
+					__R_EnsureFallbackBackbuffer();
+				}
 			}
-			if( rsh.swapchain.vk.acquireFailed ) {
-				// Still no image: record the frame into an image we own. The submit skips the acquire wait
-				// and the present, so nothing reaches the screen, but nothing touches an unowned image either.
-				__R_EnsureFallbackBackbuffer();
-			}
+#endif
 			const struct RITexture_s backbuffer = R_FrameBackbufferTexture();
 			const struct RITextureView_s backbufferView = R_FrameBackbufferView();
 
 			{
-				VkImageMemoryBarrier2 imageBarriers[4] = { 0 };
-				imageBarriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-				imageBarriers[0].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-				// Must match the acquire semaphore's wait stage so the layout transition is ordered after it;
-				// the write access also covers a previous frame's writes when this is the fallback image.
-				imageBarriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-				imageBarriers[0].srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-				imageBarriers[0].dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-				imageBarriers[0].dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-				imageBarriers[0].newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-				imageBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				imageBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				imageBarriers[0].image = backbuffer.vk.image;
-				imageBarriers[0].subresourceRange = (VkImageSubresourceRange){
-					VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS,
+				const struct RITexture_s depth = rsh.depthTextures[rsh.swapchainIndex];
+				struct RIImageBarrier_s barriers[4] = {
+					{
+						.texture = &backbuffer,
+						.before = RI_RESOURCE_STATE_UNDEFINED,
+						// Must match the acquire semaphore's wait stage so the layout transition is ordered after it.
+						// It also covers a previous frame's writes when this is the fallback image.
+						.beforeStages = RI_BARRIER_STAGE_COLOR_ATTACHMENT,
+						.after = RI_RESOURCE_STATE_RENDER_TARGET_READ,
+						.aspect = RI_BARRIER_ASPECT_COLOR,
+					},
+					{
+						// Reused by later frames on the same queue; order this frame's clear after the previous
+						// user's depth writes (the acquire semaphore only gates COLOR_ATTACHMENT_OUTPUT).
+						.texture = &depth,
+						.before = RI_RESOURCE_STATE_UNDEFINED,
+						.beforeStages = RI_BARRIER_STAGE_DEPTH_STENCIL,
+						.after = RI_RESOURCE_STATE_DEPTH_WRITE,
+						.aspect = RI_BARRIER_ASPECT_DEPTH,
+					},
 				};
-
-				// The per-image depth is reused by later frames on the same queue; order this frame's clear after
-				// the previous user's depth writes (the acquire semaphore only gates COLOR_ATTACHMENT_OUTPUT).
-				imageBarriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-				imageBarriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-				imageBarriers[1].srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-				imageBarriers[1].srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-				imageBarriers[1].dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-				imageBarriers[1].dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-				imageBarriers[1].newLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-				imageBarriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				imageBarriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				imageBarriers[1].image = rsh.depthTextures[rsh.swapchainIndex].vk.image;
-				imageBarriers[1].subresourceRange = (VkImageSubresourceRange){
-					VK_IMAGE_ASPECT_DEPTH_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS,
-				};
-
-				struct RI_PogoBuffer *pogoBuffer = rsh.pogoBuffer + rsh.swapchainIndex;
-				imageBarriers[2] = VK_RI_PogoAttachmentMemoryBarrier2( pogoBuffer->vk.textures[pogoBuffer->attachmentIndex].vk.image, true );
-				imageBarriers[3] = VK_RI_PogoShaderMemoryBarrier2( pogoBuffer->vk.textures[( pogoBuffer->attachmentIndex + 1 ) % 2].vk.image, true );
-
-				VkDependencyInfo dependencyInfo = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-				dependencyInfo.imageMemoryBarrierCount = Q_ARRAY_COUNT( imageBarriers );
-				dependencyInfo.pImageMemoryBarriers = imageBarriers;
-				vkCmdPipelineBarrier2( rsh.frame.handle.vk.cmd, &dependencyInfo );
+				RI_PogoBufferResetBarriers( rsh.pogoBuffer + rsh.swapchainIndex, barriers + 2 );
+				RICmdBarrier( &rsh.device, &rsh.frame.handle, &( struct RIBarrierGroupDesc_s ){ .imageBarriers = barriers, .numImageBarriers = Q_ARRAY_COUNT( barriers ) } );
 			}
 			{
 
-				VkRenderingAttachmentInfo colorAttachment = { 
-					.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-					.imageView = backbufferView.vk.image,
-					.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-					.resolveMode = VK_RESOLVE_MODE_NONE,
-					.resolveImageView = VK_NULL_HANDLE,
-					.resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-					.loadOp =  VK_ATTACHMENT_LOAD_OP_CLEAR,
-					.storeOp = VK_ATTACHMENT_STORE_OP_STORE
-				};
-				VkRenderingAttachmentInfo depthStencil = { 
-					.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-					.imageView = rsh.depthView[rsh.swapchainIndex].vk.image,
-					.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-					.resolveMode = VK_RESOLVE_MODE_NONE,
-					.resolveImageView = VK_NULL_HANDLE,
-					.resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-					.loadOp =  VK_ATTACHMENT_LOAD_OP_CLEAR,
-					.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-					.clearValue.depthStencil.depth = 1.0f
-				};
 				enum RI_Format_e attachments[] = { rsh.swapchain.format };
 				FR_ConfigurePipelineAttachment( &rsh.frame.pipeline, attachments, Q_ARRAY_COUNT( attachments ), RI_FORMAT_D32_SFLOAT );
 
@@ -732,16 +770,14 @@ void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 				rect.height = viewport.height;
 				FR_CmdSetScissor( &rsh.frame, rect );
 
-				VkRenderingInfo renderingInfo = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-				renderingInfo.flags = 0;
-				renderingInfo.renderArea = RIViewportToRect2D( &rsh.frame.viewport );
-				renderingInfo.layerCount = 1;
-				renderingInfo.viewMask = 0;
-				renderingInfo.colorAttachmentCount = 1;
-				renderingInfo.pColorAttachments = &colorAttachment;
-				renderingInfo.pDepthAttachment = &depthStencil;
-				renderingInfo.pStencilAttachment = NULL;
-				vkCmdBeginRendering( rsh.frame.handle.vk.cmd, &renderingInfo );
+				FR_CmdBeginRendering( &rsh.device, &rsh.frame, &( struct RIRenderingDesc_s ){
+					.width = rsh.swapchain.width,
+					.height = rsh.swapchain.height,
+					.colorNum = 1,
+					.colors = { { .view = backbufferView, .clear = true } },
+					.hasDepth = true,
+					.depth = { .view = rsh.depthView[rsh.swapchainIndex], .clear = true },
+				} );
 			}
 		}
 	}
@@ -751,10 +787,7 @@ void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 		{
 			// Balances objc_autoreleasePoolPop in RF_EndFrame; must wrap nextDrawable (see s_mtlFramePool note).
 			s_mtlFramePool = objc_autoreleasePoolPush();
-			for( size_t i = 0; i < arrlen( activeSet->freeList ); i++ ) {
-				FreeRIFree( &rsh.device, &activeSet->freeList[i] );
-			}
-			arrsetlen( activeSet->freeList, 0 );
+			RIDrainFreeList( &rsh.device, &activeSet->freeList );
 			RIResetScratchAlloc( &rsh.device, &activeSet->uboScratchAlloc );
 			rsh.swapchainIndex = RISwapchainAcquireNextTexture( &rsh.device, &rsh.swapchain );
 
@@ -774,7 +807,7 @@ void RF_BeginFrame( float cameraSeparation, bool forceClear, bool forceVsync )
 			FR_CmdSetScissor( &rsh.frame, rect );
 
 			// Metal barriers are implicit (automatic hazard tracking); the color/depth attachments are cleared
-			// via the render pass loadAction. The pogo-buffer transitions the VK path does are deferred.
+			// via the render pass loadAction.
 			FR_CmdBeginRendering( &rsh.device, &rsh.frame, &( struct RIRenderingDesc_s ){
 				.width = rsh.swapchain.width,
 				.height = rsh.swapchain.height,
@@ -851,35 +884,30 @@ void RF_EndFrame( void )
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		{
-			vkCmdEndRendering( rsh.frame.handle.vk.cmd );
+			RICmdEndRendering( &rsh.device, &rsh.frame.handle );
 
 			// A pending screenshot copies the backbuffer out on its way to present and transitions the image
 			// to PRESENT_SRC itself; the plain transition below is for ordinary frames.
 			const bool captured = R_CaptureRecordScreenshot( &rsh.frame.handle );
 			if( !captured ) {
-				VkImageMemoryBarrier2 imageBarriers[1] = { 0 };
-				imageBarriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-				imageBarriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-				imageBarriers[0].srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-				imageBarriers[0].dstStageMask = VK_PIPELINE_STAGE_2_NONE;
-				imageBarriers[0].dstAccessMask = VK_ACCESS_2_NONE;
-				imageBarriers[0].oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-				imageBarriers[0].newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-				imageBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				imageBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-				imageBarriers[0].image = R_FrameBackbufferTexture().vk.image;
-				imageBarriers[0].subresourceRange = (VkImageSubresourceRange){
-					VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS,
-				};
-				VkDependencyInfo dependencyInfo = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-				dependencyInfo.imageMemoryBarrierCount = 1;
-				dependencyInfo.pImageMemoryBarriers = imageBarriers;
-				vkCmdPipelineBarrier2( rsh.primary.cmds[0].vk.cmd, &dependencyInfo );
+				const struct RITexture_s backbuffer = R_FrameBackbufferTexture();
+				RICmdImageBarrier( &rsh.device, &rsh.frame.handle, &( struct RIImageBarrier_s ){
+					.texture = &backbuffer,
+					.before = RI_RESOURCE_STATE_RENDER_TARGET_READ,
+					.after = RI_RESOURCE_STATE_PRESENT,
+					.aspect = RI_BARRIER_ASPECT_COLOR,
+				} );
 			}
+			RIGpuProfilerEndScope( &rsh.device, &rsh.gpuProfiler, &rsh.primary.cmds[0] );
+			RIGpuProfilerEndFrame( &rsh.gpuProfiler );
 			EndRICmd( &rsh.device, &rsh.primary.cmds[0]);
 			rsh.frameActive = false;
 
 			struct RIQueue_s *graphicsQueue = &rsh.device.queues[RI_QUEUE_GRAPHICS];
+
+			// Uploads go first: a shadow or portal pass may sample a texture that was loaded this frame. All of
+			// this is one queue, so the uploads' own barriers order the copies before the submits that follow.
+			struct RIResourceUploaderVKResult_s flush = RI_VKFlushResourceUpdate( &rsh.device, &rsh.uploader, 0, NULL );
 
 			for (size_t i = 0; i < arrlen(rsh.secondary); i++) {
 
@@ -910,7 +938,6 @@ void RF_EndFrame( void )
 			VkSemaphoreSubmitInfo *extraWaits = alloca( sizeof( VkSemaphoreSubmitInfo ) * ( 1 + arrlen( rsh.secondary ) ) );
 			size_t numExtraWaits = 0;
 
-			struct RIResourceUploaderVKResult_s flush = RI_VKFlushResourceUpdate( &rsh.device, &rsh.uploader, 0, NULL );
 			if( flush.signaled ) {
 				extraWaits[numExtraWaits++] = (VkSemaphoreSubmitInfo){
 					.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
@@ -948,8 +975,13 @@ void RF_EndFrame( void )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		{
 			RICmdEndRendering( &rsh.device, &rsh.frame.handle );
+			RIGpuProfilerEndScope( &rsh.device, &rsh.gpuProfiler, &rsh.primary.cmds[0] );
+			RIGpuProfilerEndFrame( &rsh.gpuProfiler );
 			EndRICmd( &rsh.device, &rsh.primary.cmds[0] );
 			rsh.frameActive = false;
+
+			// uploads first, everything after may read them
+			RI_MTLFlushResourceUpdate( &rsh.device, &rsh.uploader );
 
 			// Commit the recorded secondary command buffers (shadowmap and portal sub-passes) BEFORE the
 			// primary: Metal executes command buffers in commit order on a queue, and automatic hazard
@@ -962,7 +994,7 @@ void RF_EndFrame( void )
 			}
 
 			// present the drawable + commit the command buffer (no explicit color->present barrier: Metal's
-			// present handles the transition). Frame pacing via MTLSharedEvent is Milestone E.
+			// present handles the transition). RF_BeginFrame paces on the timeline value this signals.
 			struct RIQueue_s *graphicsQueue = &rsh.device.queues[RI_QUEUE_GRAPHICS];
 			struct RISwapchainFrameSubmitDesc_s submitDesc = {
 				.imageIndex = rsh.swapchainIndex,
@@ -978,6 +1010,44 @@ void RF_EndFrame( void )
 				objc_autoreleasePoolPop( s_mtlFramePool );
 				s_mtlFramePool = NULL;
 			}
+		}
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		RICmdEndRendering( &rsh.device, &rsh.frame.handle );
+		// as on Vulkan, a pending screenshot takes the backbuffer to present itself
+		const bool captured = R_CaptureRecordScreenshot( &rsh.frame.handle );
+		if( !captured ) {
+			const struct RITexture_s backbuffer = R_FrameBackbufferTexture();
+			RICmdImageBarrier( &rsh.device, &rsh.frame.handle, &( struct RIImageBarrier_s ){
+				.texture = &backbuffer,
+				.before = RI_RESOURCE_STATE_RENDER_TARGET_READ,
+				.after = RI_RESOURCE_STATE_PRESENT,
+				.aspect = RI_BARRIER_ASPECT_COLOR,
+			} );
+		}
+		RIGpuProfilerEndScope( &rsh.device, &rsh.gpuProfiler, &rsh.primary.cmds[0] );
+		RIGpuProfilerEndFrame( &rsh.gpuProfiler );
+		EndRICmd( &rsh.device, &rsh.primary.cmds[0] );
+		rsh.frameActive = false;
+
+		// One queue runs these in the order they are submitted: uploads, the shadow and portal passes that may
+		// sample them, then the frame that samples those.
+		struct RIQueue_s *graphicsQueue = &rsh.device.queues[RI_QUEUE_GRAPHICS];
+		RI_D3D12FlushResourceUpdate( &rsh.device, &rsh.uploader );
+		for( size_t i = 0; i < arrlen( rsh.secondary ); i++ )
+			RI_D3D12_Submit( &rsh.device, graphicsQueue, &rsh.secondary[i].cmds[0], NULL, 0 );
+		struct RISwapchainFrameSubmitDesc_s submitDesc = {
+			.imageIndex = rsh.swapchainIndex,
+			.cmd = &rsh.primary.cmds[0],
+			.ringElement = &rsh.primary,
+			.timeline = &rsh.frameTimeline,
+		};
+		RISwapchainFrameSubmit( &rsh.device, &rsh.swapchain, graphicsQueue, &submitDesc );
+		if( captured ) {
+			rsh.screenshot.single.frameCnt = RITimelinePending( &rsh.frameTimeline );
+			rsh.screenshot.state = CAPTURE_STATE_FINISH_SCREENSHOT;
 		}
 	}
 #endif
@@ -1124,7 +1194,7 @@ void RF_SetScissor( int x, int y, int w, int h )
 	TracyCZoneEnd( ctx );
 }
 
-void R_InitSubpass( struct FrameState_s *parent, struct FrameState_s *child )
+void R_InitSubpass( struct FrameState_s *parent, struct FrameState_s *child, const char *name )
 {
 	if( parent ) {
 		( *child ) = *parent;
@@ -1138,6 +1208,13 @@ void R_InitSubpass( struct FrameState_s *parent, struct FrameState_s *child )
 	BeginRICmd(&rsh.device, &cmdElem.cmds[0]);
 	child->handle = cmdElem.cmds[0];
 	arrpush( rsh.secondary, cmdElem);
+	RIGpuProfilerBeginScope( &rsh.device, &rsh.gpuProfiler, &child->handle, name );
+}
+
+void R_EndSubpass( struct FrameState_s *child )
+{
+	RIGpuProfilerEndScope( &rsh.device, &rsh.gpuProfiler, &child->handle );
+	EndRICmd( &rsh.device, &child->handle );
 }
 
 void RF_GetScissor( int *x, int *y, int *w, int *h )

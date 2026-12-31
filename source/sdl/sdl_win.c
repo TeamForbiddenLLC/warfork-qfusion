@@ -101,6 +101,8 @@ bool R_WIN_InitWindow(win_init_t* init) {
     case VID_WINDOW_VULKAN:
       winFlags = SDL_WINDOW_VULKAN;
       break;
+    case VID_WINDOW_D3D12:
+      break; // the swapchain attaches to any window
     default:
     	assert(0);
     	break;

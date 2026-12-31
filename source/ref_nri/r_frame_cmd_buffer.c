@@ -7,6 +7,8 @@
 
 #include "ri_conversion.h"
 #include "ri_renderer.h"
+#include "ri_vk.h"
+#include "ri_d3d12.h"
 #include "ri_conversion_mtl.h"
 #include "ri_types.h"
 #include "stb_ds.h"
@@ -112,6 +114,12 @@ void UpdateFrameUBO( struct FrameState_s *cmd, struct RIDescriptor_s *req, void 
 			req->mtl.range = size;
 		}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+			req->d3d12.gpuAddress = scratchReq.block.d3d12.buffer.d3d12.gpuAddress + scratchReq.bufferOffset;
+			req->d3d12.range = size;
+		}
+#endif
 		memcpy( (uint8_t*)scratchReq.pMappedAddress + scratchReq.bufferOffset, data, size );
 		RIFinishScrachReq( &rsh.device, &scratchReq );
 	}
@@ -150,37 +158,9 @@ void FR_CmdClearAttachments( struct FrameState_s *cmd, bool clearColors, const f
 	assert( cmd );
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		{
-			if( cmd->pipeline.numColorsAttachments == 0 )
-				return;
-			size_t numClear = 0;
-			VkClearRect clearRect[MAX_COLOR_ATTACHMENTS + 1] = { 0 };
-			VkClearAttachment clearAttach[MAX_COLOR_ATTACHMENTS + 1] = { 0 };
-			if( clearColors ) {
-				for( size_t i = 0; i < cmd->pipeline.numColorsAttachments; i++ ) {
-					assert( numClear < Q_ARRAY_COUNT( clearAttach ) );
-					clearRect[numClear].baseArrayLayer = 0;
-					clearRect[numClear].rect = RIViewportToRect2D( &cmd->viewport );
-					clearRect[numClear].layerCount = 1;
-					clearAttach[numClear].colorAttachment = i;
-					for( size_t c = 0; c < 4; c++ )
-						clearAttach[numClear].clearValue.color.float32[c] = clearColor ? clearColor[c] : 0.0f;
-					clearAttach[numClear].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-					numClear++;
-				}
-			}
-			if( clearDepth ) {
-				assert( numClear < Q_ARRAY_COUNT( clearAttach ) );
-				clearRect[numClear].baseArrayLayer = 0;
-				clearRect[numClear].rect = RIViewportToRect2D( &cmd->viewport );
-				clearRect[numClear].layerCount = 1;
-				clearAttach[numClear].clearValue.depthStencil.depth = 1.0f;
-				clearAttach[numClear].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-				numClear++;
-			}
-			if( numClear > 0 )
-				vkCmdClearAttachments( cmd->handle.vk.cmd, numClear, clearAttach, numClear, clearRect );
-		}
+		if( cmd->pipeline.numColorsAttachments == 0 )
+			return;
+		RI_VK_CmdClearAttachments( cmd->handle.vk.cmd, RIViewportToRect2D( &cmd->viewport ), clearColors ? cmd->pipeline.numColorsAttachments : 0, clearColor, clearDepth );
 	}
 #endif
 #if ( DEVICE_IMPL_MTL )
@@ -201,124 +181,46 @@ void FR_CmdClearAttachments( struct FrameState_s *cmd, bool clearColors, const f
 		}
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		// as on Vulkan, whatever the viewport covers
+		const struct RIRect_s area = { .x = (int16_t)cmd->viewport.x, .y = (int16_t)cmd->viewport.y, .width = (int16_t)cmd->viewport.width, .height = (int16_t)cmd->viewport.height };
+		RI_D3D12_CmdClearAttachments( &cmd->handle, &cmd->activeRendering, &area, clearColors, clearColor, clearDepth );
+	}
+#endif
+}
+
+static void __FR_FlushViewportScissor( struct FrameState_s *cmd )
+{
+	if( cmd->dirty & CMD_DIRT_VIEWPORT ) {
+		RICmdSetViewport( &rsh.device, &cmd->handle, &cmd->viewport );
+		cmd->dirty &= ~CMD_DIRT_VIEWPORT;
+	}
+	if( cmd->dirty & CMD_DIRT_SCISSOR ) {
+		RICmdSetScissor( &rsh.device, &cmd->handle, &cmd->scissor );
+		cmd->dirty &= ~CMD_DIRT_SCISSOR;
+	}
 }
 
 void FR_CmdDraw( struct FrameState_s *cmd, uint32_t vertexNum, uint32_t instanceNum, uint32_t baseVertex, uint32_t baseInstance )
 {
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		{
-			if( cmd->dirty & CMD_DIRT_VIEWPORT ) {
-				VkViewport viewport = RIToVKViewport( &cmd->viewport );
-				vkCmdSetViewport( cmd->handle.vk.cmd, 0, 1, &viewport );
-				cmd->dirty &= ~CMD_DIRT_VIEWPORT;
-			}
-
-			if( cmd->dirty & CMD_DIRT_SCISSOR ) {
-				VkRect2D scissor = RIToVKRect2D( &cmd->scissor );
-				vkCmdSetScissor( cmd->handle.vk.cmd, 0, 1, &scissor );
-				cmd->dirty &= ~CMD_DIRT_SCISSOR;
-			}
-			vkCmdDraw( cmd->handle.vk.cmd, vertexNum, Q_MAX( 1, instanceNum ), baseVertex, baseInstance );
-		}
-	}
-#endif
-#if ( DEVICE_IMPL_MTL )
-	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		{
-			struct mtlc_render_command_encoder enc = cmd->handle.mtl.encoder;
-			if( cmd->dirty & CMD_DIRT_VIEWPORT ) {
-				mtlc_render_command_encoder_set_viewport( enc, RIToMTLViewport( &cmd->viewport ) );
-				cmd->dirty &= ~CMD_DIRT_VIEWPORT;
-			}
-			if( cmd->dirty & CMD_DIRT_SCISSOR ) {
-				mtlc_render_command_encoder_set_scissor_rect( enc, RIToMTLScissorRect( &cmd->scissor ) );
-				cmd->dirty &= ~CMD_DIRT_SCISSOR;
-			}
-			// vkCmdDraw with vertexCount 0 is a legal no-op; Metal validation rejects it. The frontend does
-			// issue empty draws (surfaces whose element list came out empty), so match Vulkan and skip.
-			if( vertexNum == 0 )
-				return;
-			mtlc_render_command_encoder_draw_primitives( enc, RITopologyToMTL( cmd->pipeline.topology ), baseVertex, vertexNum,
-														 Q_MAX( 1, instanceNum ), baseInstance );
-		}
-	}
-#endif
+	__FR_FlushViewportScissor( cmd );
+	RICmdDraw( &rsh.device, &cmd->handle, vertexNum, instanceNum, baseVertex, baseInstance );
 }
 
 void FR_CmdDrawElements( struct FrameState_s *cmd, uint32_t indexNum, uint32_t instanceNum, uint32_t baseIndex, uint32_t baseVertex, uint32_t baseInstance )
 {
-#if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
-		{
-			uint32_t vertexSlot = 0;
-			for( uint32_t attr = cmd->dirtyVertexBuffers; attr > 0; attr = ( attr >> 1 ), vertexSlot++ ) {
-				if( cmd->dirtyVertexBuffers & ( 1 << vertexSlot ) ) {
-					VkBuffer buffer[1] = { cmd->vertexBuffers[vertexSlot].vk.buffer };
-					const uint64_t offset[1] = { cmd->offsets[vertexSlot] };
-					vkCmdBindVertexBuffers( cmd->handle.vk.cmd, vertexSlot, 1, buffer, offset );
-				}
-			}
-			cmd->dirtyVertexBuffers = 0;
-
-			if( cmd->dirty & CMD_DIRT_INDEX_BUFFER ) {
-				vkCmdBindIndexBuffer( cmd->handle.vk.cmd, cmd->indexBuffer.vk.buffer, cmd->indexBufferOffset, ri_vk_RIIndexTypeToVK( cmd->indexType ) );
-				cmd->dirty &= ~CMD_DIRT_INDEX_BUFFER;
-			}
-
-			if( cmd->dirty & CMD_DIRT_VIEWPORT ) {
-				VkViewport viewport = RIToVKViewport( &cmd->viewport );
-				vkCmdSetViewport( cmd->handle.vk.cmd, 0, 1, &viewport );
-				cmd->dirty &= ~CMD_DIRT_VIEWPORT;
-			}
-
-			if( cmd->dirty & CMD_DIRT_SCISSOR ) {
-				VkRect2D scissor = RIToVKRect2D( &cmd->scissor );
-				vkCmdSetScissor( cmd->handle.vk.cmd, 0, 1, &scissor );
-				cmd->dirty &= ~CMD_DIRT_SCISSOR;
-			}
-			vkCmdDrawIndexed( cmd->handle.vk.cmd, indexNum, Q_MAX( 1, instanceNum ), baseIndex, baseVertex, baseInstance );
-		}
+	uint32_t vertexSlot = 0;
+	for( uint32_t attr = cmd->dirtyVertexBuffers; attr > 0; attr >>= 1, vertexSlot++ ) {
+		if( attr & 1 )
+			RICmdBindVertexBuffer( &rsh.device, &cmd->handle, vertexSlot, &cmd->vertexBuffers[vertexSlot], cmd->offsets[vertexSlot] );
 	}
-#endif
-#if ( DEVICE_IMPL_MTL )
-	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		{
-			struct mtlc_render_command_encoder enc = cmd->handle.mtl.encoder;
-			uint32_t vertexSlot = 0;
-			for( uint32_t attr = cmd->dirtyVertexBuffers; attr > 0; attr = ( attr >> 1 ), vertexSlot++ ) {
-				if( cmd->dirtyVertexBuffers & ( 1 << vertexSlot ) ) {
-					// Vertex buffers live at Metal buffer slots R_MTL_VERTEX_BUFFER_BASE+ so they never collide
-					// with the low descriptor/UBO slots SPIRV-Cross assigns (see RP_ResolvePipeline).
-					mtlc_render_command_encoder_set_vertex_buffer( enc, cmd->vertexBuffers[vertexSlot].mtl.buffer,
-																   cmd->offsets[vertexSlot], R_MTL_VERTEX_BUFFER_BASE + vertexSlot );
-				}
-			}
-			cmd->dirtyVertexBuffers = 0;
+	cmd->dirtyVertexBuffers = 0;
 
-			if( cmd->dirty & CMD_DIRT_VIEWPORT ) {
-				mtlc_render_command_encoder_set_viewport( enc, RIToMTLViewport( &cmd->viewport ) );
-				cmd->dirty &= ~CMD_DIRT_VIEWPORT;
-			}
-			if( cmd->dirty & CMD_DIRT_SCISSOR ) {
-				mtlc_render_command_encoder_set_scissor_rect( enc, RIToMTLScissorRect( &cmd->scissor ) );
-				cmd->dirty &= ~CMD_DIRT_SCISSOR;
-			}
-			cmd->dirty &= ~CMD_DIRT_INDEX_BUFFER;
-
-			// vkCmdDrawIndexed with indexCount 0 is a legal no-op; Metal validation rejects it
-			// ("indexCount(0) must be non-zero"), and the frontend does issue such draws at map start.
-			if( indexNum == 0 )
-				return;
-
-			// Metal's drawIndexedPrimitives has no firstIndex parameter; fold baseIndex into the byte offset.
-			const uint64_t indexSize = ( cmd->indexType == RI_INDEX_TYPE_16 ) ? 2 : 4;
-			const uint64_t indexOffset = cmd->indexBufferOffset + (uint64_t)baseIndex * indexSize;
-			mtlc_render_command_encoder_draw_indexed_primitives( enc, RITopologyToMTL( cmd->pipeline.topology ), indexNum,
-																 RIIndexTypeToMTL( cmd->indexType ), cmd->indexBuffer.mtl.buffer, indexOffset,
-																 Q_MAX( 1, instanceNum ), (mtlc_integer)baseVertex, baseInstance );
-		}
+	if( cmd->dirty & CMD_DIRT_INDEX_BUFFER ) {
+		RICmdBindIndexBuffer( &rsh.device, &cmd->handle, &cmd->indexBuffer, cmd->indexBufferOffset, (enum RIIndexType_e)cmd->indexType );
+		cmd->dirty &= ~CMD_DIRT_INDEX_BUFFER;
 	}
-#endif
+	__FR_FlushViewportScissor( cmd );
+	RICmdDrawIndexed( &rsh.device, &cmd->handle, indexNum, instanceNum, baseIndex, (int32_t)baseVertex, baseInstance );
 }
-

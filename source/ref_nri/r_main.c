@@ -951,13 +951,12 @@ static void R_SetupViewMatrices( bool flippedViewport )
 		rn.renderFlags |= RF_FLIPFRONTFACE;
 	}
 
-#if ( DEVICE_IMPL_MTL )
-	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
-		// Vulkan and Metal have opposite NDC-Y. Vulkan expresses the origin choice with a negative-height
+	if( !RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		// Vulkan and Metal have opposite NDC-Y, and D3D12 agrees with Metal. Vulkan expresses the origin choice with a negative-height
 		// viewport (RIToVKViewport), which for originBottomLeft == false lands it on Metal's native
 		// convention -- so the main scene already matches and needs nothing. The case Vulkan does *not*
 		// flip (originBottomLeft, i.e. flippedViewport: portals and shadow maps) is the one Metal has to
-		// mirror itself, and a Metal viewport cannot take a negative height, so it goes in the projection.
+		// mirror itself, and its viewport cannot take a negative height, so it goes in the projection.
 		//
 		// Applying it here rather than at RB_LoadProjectionMatrix is deliberate: cameraProjectionMatrix is
 		// derived below, and everything camera-related has to sit in one convention. Note the flip only
@@ -973,8 +972,6 @@ static void R_SetupViewMatrices( bool flippedViewport )
 			rn.projectionMatrix[13] = -rn.projectionMatrix[13];
 		}
 	}
-#endif
-	(void)flippedViewport;
 
 	Matrix4_Multiply( rn.projectionMatrix, rn.cameraMatrix, rn.cameraProjectionMatrix );
 }

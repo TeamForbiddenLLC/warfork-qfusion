@@ -86,6 +86,7 @@ vec4 lightMapAccess(vec2 coord, uint index) {
 		case 15:
 			return texture(sampler2D(lightmapTexture[15],lightmapTextureSample), coord);
 	}
+	return vec4(0.0); // unreachable, but HLSL needs every path to return
 }
 #endif // NUM_LIGHTMAPS
 

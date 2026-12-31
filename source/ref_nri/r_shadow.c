@@ -73,8 +73,8 @@ static float R_SmoothStep( float edge0, float edge1, float x )
 
 void R_ShutdownShadows() {
 	for(size_t frameIdx = 0; frameIdx < NUMBER_FRAMES_FLIGHT; frameIdx++) {
-		for(size_t portalIdx = 0; portalIdx < MAX_PORTAL_TEXTURES; portalIdx++) {
-			struct shadow_fb_s *fb = &rsh.shadowFBs[frameIdx][portalIdx];
+		for(size_t groupIdx = 0; groupIdx < MAX_SHADOWGROUPS; groupIdx++) {
+			struct shadow_fb_s *fb = &rsh.shadowFBs[frameIdx][groupIdx];
 			if(IsRITextureValid( &fb->texture )) {
 				FreeRITextureView(&rsh.device, &fb->view);
 				FreeRITexture(&rsh.device, &fb->texture);
@@ -443,7 +443,7 @@ void R_DrawShadowmaps(struct FrameState_s* cmd)
 	if( !R_PushRefInst( &sub ) ) {
 		return;
 	}
-	R_InitSubpass( cmd, &sub );
+	R_InitSubpass( cmd, &sub, "Shadows" );
 
 	lodScale = rn.lod_dist_scale_for_fov;
 	VectorCopy( rn.lodOrigin, lodOrigin );
@@ -550,6 +550,7 @@ void R_DrawShadowmaps(struct FrameState_s* cmd)
 		RICmdImageBarrier( &rsh.device, &sub.handle, &( struct RIImageBarrier_s ){
 			.texture = &fb->texture,
 			.before = RI_RESOURCE_STATE_UNDEFINED,
+			.beforeStages = RI_BARRIER_STAGE_ALL_COMMANDS,
 			.after = RI_RESOURCE_STATE_DEPTH_WRITE,
 			.aspect = RI_BARRIER_ASPECT_DEPTH,
 		} );
@@ -575,8 +576,7 @@ void R_DrawShadowmaps(struct FrameState_s* cmd)
 		} );
 
 		Matrix4_Copy( rn.cameraProjectionMatrix, group->cameraProjectionMatrix );
-#if ( DEVICE_IMPL_MTL )
-		if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
+		if( !RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 			// R_SetupViewMatrices negated the projection's Y row (flippedViewport) purely to compensate the
 			// rasterizer's NDC-Y direction so the rendered depth texture matches Vulkan's texel layout. The
 			// lighting pass samples that texture directly -- no rasterizer in the path -- so the lookup matrix
@@ -587,11 +587,10 @@ void R_DrawShadowmaps(struct FrameState_s* cmd)
 			group->cameraProjectionMatrix[9] = -group->cameraProjectionMatrix[9];
 			group->cameraProjectionMatrix[13] = -group->cameraProjectionMatrix[13];
 		}
-#endif
 
 		rsc.renderedShadowBits |= group->bit;
 	}
-	EndRICmd(&rsh.device, &sub.handle);
+	R_EndSubpass( &sub );
 
 	R_PopRefInst( &sub);
 }

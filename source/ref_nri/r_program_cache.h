@@ -64,4 +64,13 @@ bool RP_SpirvCacheEntryAt( size_t i, int *outType, r_glslfeat_t *outFeatures, co
 VkPipelineCache RP_PipelineCache( void );
 #endif
 
+#if ( DEVICE_IMPL_D3D12 )
+//   cache/nri_dxbc.cache      - what D3DCompile made of each HLSL source, keyed on the source itself. As
+//                               device independent as the SPIR-V.
+void RP_BytecodeCacheOpen( void );
+void RP_BytecodeCacheStore( void ); // writes the file if anything was compiled, and closes the cache
+// RI_D3D12_CompileHLSL, unless the result is in the cache. *code is malloc'ed.
+bool RP_BytecodeCacheCompile( const char *source, const char *name, const char *target, void **code, size_t *size );
+#endif
+
 #endif // R_PROGRAM_CACHE_H

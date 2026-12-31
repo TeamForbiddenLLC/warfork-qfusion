@@ -3,6 +3,7 @@
 #include "ri_renderer.h"
 #include "ri_swapchain.h"
 #include "ri_vk.h"
+#include "ri_d3d12.h"
 #include "stb_image_write.h"
 
 // The readback aliases the mapped buffer through a texture_buf_s described by the swapchain's format.
@@ -77,13 +78,15 @@ bool R_CaptureRecordScreenshot( struct RICmd_s *cmd )
 	if( rsh.screenshot.state != CAPTURE_STATE_RECORD_SCREENSHOT )
 		return false;
 
+#if ( DEVICE_IMPL_VULKAN || DEVICE_IMPL_D3D12 )
+	if( !RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 #if ( DEVICE_IMPL_VULKAN )
-	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		// the acquire failed, so this frame's image was never rendered and won't be presented
-		if( rsh.swapchain.vk.acquireFailed ) {
+		if( RIIsTargetSelected( RI_DEVICE_API_VK ) && rsh.swapchain.vk.acquireFailed ) {
 			__R_CaptureAbortScreenshot();
 			return false;
 		}
+#endif
 
 		const struct base_format_def_s *def = __ScreenshotFormatDef();
 		if( !def ) {
@@ -94,9 +97,20 @@ bool R_CaptureRecordScreenshot( struct RICmd_s *cmd )
 
 		const uint32_t width = rsh.swapchain.width;
 		const uint32_t height = rsh.swapchain.height;
-		const size_t size = (size_t)width * (size_t)height * RT_BlockSize( def );
+		const size_t texelSize = RT_BlockSize( def );
+		// in texels; D3D12 only copies rows that start on a multiple of 256 bytes
+		const uint32_t rowLength = RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ? Q_ALIGN_TO( width * texelSize, 256 ) / texelSize : width;
+		const size_t size = (size_t)rowLength * (size_t)height * texelSize;
 		struct RIBuffer_s *readback = &rsh.screenshot.single.readback;
+		bool allocated = false;
 
+#if ( DEVICE_IMPL_D3D12 )
+		if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+			const struct RIBufferDesc_s desc = { .size = size, .usage = RI_BUFFER_USAGE_NONE, .memoryLocation = RI_MEMORY_HOST_READBACK };
+			allocated = InitRIBuffer( &rsh.device, &desc, readback ) == RI_SUCCESS;
+		}
+#endif
+#if ( DEVICE_IMPL_VULKAN )
 		VkBufferCreateInfo bufInfo = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
 		bufInfo.size = size;
 		bufInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -108,7 +122,10 @@ bool R_CaptureRecordScreenshot( struct RICmd_s *cmd )
 		// in write-combined memory that is correct but pathologically slow to read back on the CPU.
 		allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
 
-		if( vmaCreateBuffer( rsh.device.vk.vmaAllocator, &bufInfo, &allocInfo, &readback->vk.buffer, &readback->vk.allocation, NULL ) != VK_SUCCESS ) {
+		if( RIIsTargetSelected( RI_DEVICE_API_VK ) )
+			allocated = vmaCreateBuffer( rsh.device.vk.vmaAllocator, &bufInfo, &allocInfo, &readback->vk.buffer, &readback->vk.allocation, NULL ) == VK_SUCCESS;
+#endif
+		if( !allocated ) {
 			Com_Printf( "screenshot: failed to allocate a %zu byte readback buffer\n", size );
 			__R_CaptureAbortScreenshot();
 			return false;
@@ -117,7 +134,7 @@ bool R_CaptureRecordScreenshot( struct RICmd_s *cmd )
 		rsh.screenshot.single.textureBuferDesc = ( struct texture_buf_desc_s ){
 			.width = width,
 			.height = height,
-			// tightly packed, matching the copy below
+			// tightly packed: the image writers don't all take a row pitch
 			.alignment = 1,
 			.def = def,
 		};
@@ -139,6 +156,7 @@ bool R_CaptureRecordScreenshot( struct RICmd_s *cmd )
 								  &( struct RICopyTextureToBufferDesc_s ){
 									  .src = &backbuffer,
 									  .dst = readback,
+									  .bufferRowLength = rowLength,
 									  .aspect = RI_BARRIER_ASPECT_COLOR,
 									  .width = width,
 									  .height = height,
@@ -195,6 +213,28 @@ void R_CaptureFinishScreenshot( void )
 		// the frame timeline has passed the copy, so the buffer is free to release immediately
 		vmaDestroyBuffer( rsh.device.vk.vmaAllocator, readback->vk.buffer, readback->vk.allocation );
 		memset( readback, 0, sizeof( *readback ) );
+	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		struct RIBuffer_s *readback = &rsh.screenshot.single.readback;
+		const struct texture_buf_desc_s *desc = &rsh.screenshot.single.textureBuferDesc;
+		const char *path = rsh.screenshot.single.path.buf;
+		const uint8_t *mapped = RIBufferMappedData( &rsh.device, readback );
+		const size_t srcPitch = rsh.screenshot.single.readbackSize / desc->height;
+		const size_t dstPitch = desc->width * RT_BlockSize( desc->def );
+		uint8_t *packed = R_Malloc( dstPitch * desc->height );
+		for( size_t row = 0; row < desc->height; row++ )
+			memcpy( packed + row * dstPitch, mapped + row * srcPitch, dstPitch );
+
+		struct texture_buf_s pic = { 0 };
+		T_AliasTextureBuf( &pic, desc, packed, dstPitch * desc->height );
+		R_SaveScreenshotBuffer( &pic, path, r_screenshot_format->integer );
+		R_Free( packed );
+		FS_AddFileToMedia( path );
+		if( !rsh.screenshot.single.silent )
+			Com_Printf( "Wrote %s\n", path );
+		FreeRIBuffer( &rsh.device, readback );
 	}
 #endif
 	__R_CaptureAbortScreenshot();

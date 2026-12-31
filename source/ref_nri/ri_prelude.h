@@ -49,11 +49,17 @@ static inline bool __mtl_WrapError( struct ns_error err, const char *sourceFilen
 	}
 #define VK_WrapResult( res ) __vk_WrapResult( res, __FILE__, __FUNCTION__, __LINE__ )
 
+// Raises a fatal engine error the first time it is called and returns on every later call, since tearing
+// the renderer down on a lost device makes more Vulkan calls fail the same way.
+void RI_VK_DeviceLost( const char *sourceFilename, const char *functionName, int sourceLine );
+
 static inline bool __vk_WrapResult( VkResult result, const char *sourceFilename, const char *functionName, int sourceLine )
 {
 	if( result != VK_SUCCESS ) {
 
 		printf( "RI: VK %i, file %s:%i (%s)\n", result, sourceFilename, sourceLine, functionName );
+		if( result == VK_ERROR_DEVICE_LOST )
+			RI_VK_DeviceLost( sourceFilename, functionName, sourceLine );
 		return false;
 	}
 	return true;

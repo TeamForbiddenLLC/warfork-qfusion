@@ -88,6 +88,11 @@ struct RIRenderer_s {
 			uint32_t reserved;
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			uint32_t reserved; // the DXGI factory is private to ri_d3d12_device.cpp
+		} d3d12;
+#endif
 	};
 };
 
@@ -106,6 +111,11 @@ struct RIBackendInit_s {
 		struct {
 			uint32_t enableValidationLayer : 1; // maps to Metal API validation (env-driven; advisory)
 		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			uint32_t enableValidationLayer : 1; // the D3D12 debug layer; needs the Graphics Tools optional feature
+		} d3d12;
 #endif
 	};
 };
@@ -161,7 +171,7 @@ struct RIPhysicalAdapter_s {
 	uint32_t uploadBufferOffsetAlignment;
 	uint32_t bufferShaderResourceOffsetAlignment;
 	uint32_t constantBufferOffsetAlignment;
-	// uint32_t scratchBufferOffsetAlignment;
+	uint32_t scratchBufferOffsetAlignment; // for acceleration structure builds; set with RIDevice_s.accelStructures
 	// uint32_t shaderBindingTableAlignment;
 
 	// Pipeline layout
@@ -365,19 +375,42 @@ struct RIPhysicalAdapter_s {
 			uint32_t hasUnifiedMemory : 1; // Apple Silicon: prefer Shared storage; Intel discrete uses Managed
 		} mtl;
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			uint32_t featureLevel;  // D3D_FEATURE_LEVEL
+			uint8_t raytracingTier; // major * 10 + minor, 0 => unsupported
+		} d3d12;
+#endif
 	};
+};
+
+// Bytes. Local is device memory (VRAM), non-local is system memory visible to the GPU. On unified-memory
+// devices everything counts as local.
+struct RIMemoryStats_s {
+	uint64_t localUsage;
+	uint64_t localBudget;
+	uint64_t nonLocalUsage;
+	uint64_t nonLocalBudget;
+	uint64_t allocatorBlockBytes;      // memory the allocator holds from the driver
+	uint64_t allocatorAllocationBytes; // part of it handed out to resources
+	bool estimated;                    // usage covers only this allocator and the budget is a heuristic
 };
 
 struct RIDevice_s {
 	struct RIPhysicalAdapter_s physicalAdapter;
 	struct RIQueue_s queues[RI_QUEUE_LEN];
+	bool accelStructures; // requested and supported, see ri_accel.h
+	bool rayQuery;        // shaders can trace them
 	union {
 #if ( DEVICE_IMPL_VULKAN )
 		struct {
+			uint32_t occlusionQueryPrecise : 1;
 			uint32_t maintenance5Features : 1;
 			uint32_t conservaitveRasterTier : 1;
 			uint32_t swapchainMutableFormat : 1;
-			uint32_t memoryBudget : 1;
+			uint32_t memoryBudget : 1; // VK_EXT_memory_budget enabled: heap budgets are live, not estimates
+			uint32_t hostQueryReset : 1;
+			uint32_t memoryStatsQueries;
 			VkDevice device;
 			VmaAllocator vmaAllocator;
 		} vk;
@@ -386,7 +419,15 @@ struct RIDevice_s {
 		struct {
 			struct mtlc_device device;
 			struct mtlc_command_queue queues[RI_QUEUE_LEN]; // one MTLCommandQueue per RIQueueType_e slot
+			struct mtlc_buffer visibilityBuffer;            // occlusion results of every query pool; nil until the first
+			uint32_t visibilityUsed;                        // bytes
+			void **accelStructures;                         // stb_ds, every live structure; see RICmdBuildAccelStructure
 		} mtl;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+		struct {
+			struct RID3D12Device_s *device;
+		} d3d12;
 #endif
 	};
 };
@@ -403,6 +444,11 @@ static inline bool IsRIBufferValid( const struct RIBuffer_s *handle )
 		return handle && !mtlc_buffer_is_nil( handle->mtl.buffer );
 	}
 #endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return handle && handle->d3d12.buffer != NULL;
+	}
+#endif
 	return false;
 }
 
@@ -417,6 +463,47 @@ static inline bool IsRITextureValid( const struct RITexture_s *handle )
 	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) ) {
 		return handle && !mtlc_texture_is_nil( handle->mtl.texture );
 	}
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) ) {
+		return handle && handle->d3d12.texture != NULL;
+	}
+#endif
+	return false;
+}
+
+static inline bool IsRITextureViewValid( const struct RITextureView_s *handle )
+{
+	assert( handle );
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) )
+		return handle->vk.image != VK_NULL_HANDLE;
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) )
+		return !mtlc_texture_is_nil( handle->mtl.texture );
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) )
+		return handle->d3d12.view != NULL;
+#endif
+	return false;
+}
+
+static inline bool IsRISamplerValid( const struct RISampler_s *handle )
+{
+	assert( handle );
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) )
+		return handle->vk.sampler != VK_NULL_HANDLE;
+#endif
+#if ( DEVICE_IMPL_MTL )
+	if( RIIsTargetSelected( RI_DEVICE_API_MTL ) )
+		return handle->mtl.sampler != NULL;
+#endif
+#if ( DEVICE_IMPL_D3D12 )
+	if( RIIsTargetSelected( RI_DEVICE_API_D3D12 ) )
+		return handle->d3d12.cpuHandle != 0;
 #endif
 	return false;
 }

@@ -371,6 +371,8 @@ typedef struct
 	struct RISwapchain_s swapchain;
 	struct RIResourceUploader_s uploader;
 	struct RICommandRingBuffer_s graphicsCmdRing;
+	struct RIGpuProfiler_s gpuProfiler; // r_gpuProfiler; created the first time it is enabled
+	unsigned int gpuProfilerPrintTime;
 	struct RITimeline_s frameTimeline; // monotonic per-frame timeline, signalled by the frame submit
 
 	struct shadow_fb_s shadowFBs[NUMBER_FRAMES_FLIGHT][MAX_SHADOWGROUPS];
@@ -530,7 +532,10 @@ static inline struct RITextureView_s R_FrameBackbufferView( void )
 	return RISwapchainGetTextureView( &rsh.swapchain, rsh.swapchainIndex );
 }
 
-void R_InitSubpass( struct FrameState_s *parent, struct FrameState_s *child);
+// Records into its own command buffer, submitted ahead of the primary. Close with R_EndSubpass. name labels
+// the pass for the GPU profiler and capture tools.
+void R_InitSubpass( struct FrameState_s *parent, struct FrameState_s *child, const char *name );
+void R_EndSubpass( struct FrameState_s *child );
 
 #define RI_ACTIVE_FRAMESET() (rsh.frameSets + (rsh.frameSetCount % NUMBER_FRAMES_FLIGHT)) 
 #define R_ENT2NUM(ent) ((ent)-rsc.entities)
@@ -564,6 +569,9 @@ extern cvar_t *r_draworder;
 extern cvar_t *r_leafvis;
 
 extern cvar_t *r_shaderCache;
+extern cvar_t *r_gpuProfiler;
+extern cvar_t *r_accelStructures;
+extern cvar_t *r_gpuMips;
 extern cvar_t *r_shaderDebug;
 extern cvar_t *r_shaderValidate;
 extern cvar_t *r_shaderOptimize;
@@ -696,6 +704,7 @@ void 		R_TakeEnvShot(struct FrameState_s* cmd, const char *path, const char *nam
 void		R_EnvShot_f( void );
 void		R_EnvShotSky_f( void );
 void		R_ImageList_f( void );
+void		R_Selftest_f( void );
 void		R_ShaderList_f( void );
 void		R_ShaderDump_f( void );
 

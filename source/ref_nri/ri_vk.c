@@ -1,7 +1,19 @@
 #include "ri_vk.h"
 #include "../qcommon/qcommon.h"
+#include "../ref_base/r_public.h"
 
 #if DEVICE_IMPL_VULKAN
+
+extern ref_import_t ri;
+
+void RI_VK_DeviceLost( const char *sourceFilename, const char *functionName, int sourceLine )
+{
+	static bool reported = false;
+	if( reported )
+		return;
+	reported = true;
+	ri.Com_Error( ERR_FATAL, "The GPU device was lost (driver reset or crash) in %s, %s:%i", functionName, sourceFilename, sourceLine );
+}
 
 // Single source of truth for the RI <-> VK format mapping. FMT rows are bidirectional and define the
 // canonical VK->RI reverse mapping; FWD rows are forward-only aliases (RI->VK) whose VkFormat maps
