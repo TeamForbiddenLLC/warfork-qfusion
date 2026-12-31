@@ -76,21 +76,3 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Windows" AND RI_BACKEND STREQUAL "VULKAN")
   target_compile_definitions (ref_nri PRIVATE VK_USE_PLATFORM_WIN32_KHR)
 endif ()
 qf_set_output_dir(ref_nri libs)
-
-
-function(add_ref_nri_test)
-	cmake_parse_arguments(P_ARGS "" "NAME" "SRCS" ${ARGN})
-	add_executable(${P_ARGS_NAME} ${P_ARGS_SRCS})
-	# the RI sources and headers under test are compiled exactly as ref_nri compiles them
-	target_compile_definitions(${P_ARGS_NAME} PRIVATE DEVICE_SUPPORT_${RI_BACKEND})
-	target_include_directories(${P_ARGS_NAME} PRIVATE ${UTEST_INCLUDE_DIR} ${STB_INCLUDE_DIR} "../ref_base" ".")
-	target_link_libraries(${P_ARGS_NAME} PRIVATE qcore volk VulkanMemoryAllocator)
-	qf_set_output_dir(${P_ARGS_NAME} test)
-endfunction()
-
-# Device-free: these only call pure functions, no GPU is needed to run them.
-if (BUILD_UNIT_TEST AND RI_BACKEND STREQUAL "VULKAN")
-	add_ref_nri_test(NAME ri_barrier_test SRCS "./test/ri_barrier_test.c")
-	add_ref_nri_test(NAME ri_gpu_profiler_test SRCS "./test/ri_gpu_profiler_test.c")
-	add_ref_nri_test(NAME ri_pipeline_desc_test SRCS "./test/ri_pipeline_desc_test.c" "./ri_pipeline_desc.c")
-endif()

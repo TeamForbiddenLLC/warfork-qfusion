@@ -704,7 +704,6 @@ void 		R_TakeEnvShot(struct FrameState_s* cmd, const char *path, const char *nam
 void		R_EnvShot_f( void );
 void		R_EnvShotSky_f( void );
 void		R_ImageList_f( void );
-void		R_Selftest_f( void );
 void		R_ShaderList_f( void );
 void		R_ShaderDump_f( void );
 

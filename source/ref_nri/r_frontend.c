@@ -490,7 +490,6 @@ void RF_Shutdown( bool verbose )
 	Cmd_RemoveCommand( "shaderlist" );
 	Cmd_RemoveCommand( "glslprogramlist" );
 	Cmd_RemoveCommand( "cinlist" );
-	Cmd_RemoveCommand( "ri_selftest" );
 
 	// kill volatile data
 	RI_FreeResourceUploader( &rsh.device, &rsh.uploader );

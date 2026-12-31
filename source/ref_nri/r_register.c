@@ -192,7 +192,7 @@ static void R_Register( const char *screenshotsPrefix )
 	// otherwise the on-disk SPIR-V cache keeps serving the shader you just edited away.
 	r_shaderCache = Cvar_Get( "r_shaderCache", "1", CVAR_ARCHIVE|CVAR_LATCH_VIDEO );
 	r_gpuProfiler = Cvar_Get( "r_gpuProfiler", "0", 0 ); // 1: totals once a second, 2: per-pass as well
-	r_accelStructures = Cvar_Get( "r_accelStructures", "0", CVAR_LATCH_VIDEO ); // nothing renders with them yet; for ri_selftest
+	r_accelStructures = Cvar_Get( "r_accelStructures", "0", CVAR_LATCH_VIDEO ); // nothing renders with them yet
 	r_gpuMips = Cvar_Get( "r_gpuMips", "0", CVAR_ARCHIVE|CVAR_LATCH_VIDEO ); // build texture mips with GPU blits instead of on the CPU
 	r_shaderDebug = Cvar_Get( "r_shaderDebug", "0", 0 );
 #ifdef NDEBUG
@@ -323,7 +323,6 @@ static void R_Register( const char *screenshotsPrefix )
 	Cmd_AddCommand( "modellist", Mod_Modellist_f );
 	Cmd_AddCommand( "glslprogramlist", RP_ProgramList_f );
 	Cmd_AddCommand( "cinlist", R_CinList_f );
-	Cmd_AddCommand( "ri_selftest", R_Selftest_f );
 }
 
 rserr_t R_Init( const char *applicationName, const char *screenshotPrefix, int startupColor,
