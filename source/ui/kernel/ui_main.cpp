@@ -9,6 +9,7 @@
 #include "ui_precompiled.h"
 #include "kernel/ui_common.h"
 #include "kernel/ui_main.h"
+#include "hud/ui_hud_editor_host.h"
 #include "widgets/ui_widgets.h"
 
 #include "as/asui.h"
@@ -52,7 +53,7 @@ UI_Main::UI_Main( int vidWidth, int vidHeight, float pixelRatio,
 	empty_fmt(0), serverflags_fmt(0),
 	serverBrowser(0), gameTypes(0), maps(0), vidProfiles(0), huds(0), videoModes(0), 
 	demos(0), mods(0), 
-	playerModels(0), tvchannels(0), gameajax(0), blockedplayers(0),
+	playerModels(0), tvchannels(0), gameajax(0), blockedplayers(0), hudEditorHost(nullptr),
 
 	// other members
 	quickMenuURL(""),
@@ -124,11 +125,20 @@ UI_Main::UI_Main( int vidWidth, int vidHeight, float pixelRatio,
 
 	trap::Cmd_AddCommand( "menu_tvchannel_add", &M_Menu_AddTVChannel_f );
 	trap::Cmd_AddCommand( "menu_tvchannel_remove", &M_Menu_RemoveTVChannel_f );
+	trap::Cmd_AddCommand( "hud_edit", &HudEdit_Cmd_f );
+
+	hudEditorHost = __new__( UI_HudEditorHost )();
 }
 
 UI_Main::~UI_Main()
 {
+	if( hudEditorHost ) {
+		hudEditorHost->close( this, false );
+		__SAFE_DELETE_NULLIFY( hudEditorHost );
+	}
+
 	// remove commands
+	trap::Cmd_RemoveCommand( "hud_edit" );
 	trap::Cmd_RemoveCommand( "ui_reload" );
 	trap::Cmd_RemoveCommand( "ui_dumpapi" );
 	trap::Cmd_RemoveCommand( "ui_printdocs" );
@@ -242,6 +252,10 @@ void UI_Main::reloadUI( void )
 {
 	int i;
 
+	if( hudEditorHost ) {
+		hudEditorHost->close( this, false );
+	}
+
 	for( i = 0; i < UI_NUM_CONTEXTS; i++ ) {
 		UI_Navigation &navigation = navigations[i];
 		NavigationStack *navigator = navigation.front();
@@ -344,6 +358,9 @@ void UI_Main::clearShaderCache( void )
 	if( rocketModule != NULL ) {
 		rocketModule->clearShaderCache();
 	}
+	if( hudEditorHost ) {
+		hudEditorHost->invalidateAssets();
+	}
 	this->connectCount++;
 }
 
@@ -352,6 +369,9 @@ void UI_Main::touchAllCachedShaders( void )
 	int i;
 	if( rocketModule != NULL ) {
 		rocketModule->touchAllCachedShaders();
+	}
+	if( hudEditorHost ) {
+		hudEditorHost->invalidateAssets();
 	}
 
 	for( i = 0; i < UI_NUM_CONTEXTS; i++ ) {
@@ -449,8 +469,16 @@ void UI_Main::showUI( bool show )
 		return;
 	}
 
+	if( !show && hudEditorHost && hudEditorHost->isOpen() ) {
+		hudEditorHost->close( this, false );
+	}
+
 	menuVisible = show;
 	trap::CL_SetKeyDest( show ? key_menu : key_game );
+
+	if( show && huds ) {
+		huds->UpdateHudsList();
+	}
 
 	if( !show ) {
 		cancelTouches( UI_CONTEXT_MAIN );
@@ -492,6 +520,10 @@ void UI_Main::drawConnectScreen( const char *serverName, const char *rejectMessa
 	int downloadType, const char *downloadFilename, float downloadPercent, int downloadSpeed, 
 	int connectCount, bool backGround )
 {
+	if( hudEditorHost && hudEditorHost->isOpen() ) {
+		hudEditorHost->close( this, false );
+	}
+
 	DownloadInfo dlinfo( downloadFilename, downloadType );
 
 	dlinfo.setPercent( downloadPercent );
@@ -514,9 +546,19 @@ int UI_Main::getGameProtocol( void )
 	return self != nullptr ? self->gameProtocol : 0;
 }
 
+void UI_Main::refreshHudsList( void )
+{
+	if( huds ) {
+		huds->UpdateHudsList();
+	}
+}
+
 void UI_Main::customRender( void )
 {
-	// NO-OP for now
+	if( hudEditorHost && hudEditorHost->isOpen() ) {
+		hudEditorHost->render( this, refreshState.width, refreshState.height,
+			refreshState.time, refreshState.clientState == CA_ACTIVE );
+	}
 }
 
 bool UI_Main::preloadEnabled( void )
@@ -645,6 +687,11 @@ void UI_Main::mouseMove( int contextId, int x, int y, bool absolute, bool showCu
 	else if( mousey > refreshState.height )
 		mousey = refreshState.height;
 
+	if( hudEditorHost && hudEditorHost->isOpen() ) {
+		hudEditorHost->mouseMove( mousex, mousey );
+		return;
+	}
+
 	rocketModule->mouseMove( contextId, mousex, mousey );
 
 	if( showCursor ) {
@@ -656,22 +703,36 @@ void UI_Main::mouseMove( int contextId, int x, int y, bool absolute, bool showCu
 
 void UI_Main::textInput( int contextId, wchar_t c )
 {
+	if( hudEditorHost && hudEditorHost->isOpen() ) {
+		hudEditorHost->charEvent( c );
+		return;
+	}
 	rocketModule->textInput( contextId, c );
 }
 
 void UI_Main::keyEvent( int contextId, int key, bool pressed )
 {
+	if( hudEditorHost && hudEditorHost->isOpen() ) {
+		hudEditorHost->keyEvent( this, key, pressed );
+		return;
+	}
 	// TODO: handle some special keys here?
 	rocketModule->keyEvent( contextId, key, pressed );
 }
 
 bool UI_Main::touchEvent( int contextId, int id, touchevent_t type, int x, int y )
 {
+	if( hudEditorHost && hudEditorHost->isOpen() ) {
+		return false;
+	}
 	return rocketModule->touchEvent( contextId, id, type, x, y );
 }
 
 bool UI_Main::isTouchDown( int contextId, int id )
 {
+	if( hudEditorHost && hudEditorHost->isOpen() ) {
+		return false;
+	}
 	return rocketModule->isTouchDown( contextId, id );
 }
 
@@ -698,6 +759,9 @@ void UI_Main::ajaxResponse( const char *resource, const char *data )
 
 void UI_Main::forceMenuOff( void )
 {
+	if( hudEditorHost ) {
+		hudEditorHost->close( this, false );
+	}
 	forceUI( false );
 	showUI( false );
 }
@@ -771,7 +835,14 @@ void UI_Main::refreshScreen( unsigned int time, int clientState, int serverState
 	}
 
 	// handle main menu context
-	if( menuVisible ) {
+	const bool hudEditorOpen = ( hudEditorHost && hudEditorHost->isOpen() );
+	if( hudEditorOpen ) {
+		rocketModule->hideCursor( UI_CONTEXT_MAIN, RocketModule::HIDECURSOR_REFRESH, 0 );
+		if( showCursor ) {
+			gamepadCursorMove();
+		}
+	}
+	else if( menuVisible ) {
 		NavigationStack *navigator = navigations[UI_CONTEXT_MAIN].front();
 		if( !navigator->hasDocuments() ) {
 			// no documents on stack, release the key dest
@@ -791,11 +862,13 @@ void UI_Main::refreshScreen( unsigned int time, int clientState, int serverState
 	// rocket update+render
 	rocketModule->update();
 
-	if( quickMenuVisible ) {
-		rocketModule->render( UI_CONTEXT_QUICK );
-	}
-	if( menuVisible ) {
-		rocketModule->render( UI_CONTEXT_MAIN );
+	if( !hudEditorOpen ) {
+		if( quickMenuVisible ) {
+			rocketModule->render( UI_CONTEXT_QUICK );
+		}
+		if( menuVisible ) {
+			rocketModule->render( UI_CONTEXT_MAIN );
+		}
 	}
 
 	// mark the top stack document as viwed for history tracking
@@ -871,6 +944,10 @@ void UI_Main::M_Menu_Force_f( void )
 		return;
 	}
 
+	if( self->hudEditorHost && self->hudEditorHost->isOpen() ) {
+		self->hudEditorHost->close( self, false );
+	}
+
 	// if forced, ensure we have at least the default page on stack
 	if( !nav->hasDocuments() ) {
 		nav->pushDocument( self->ui_index );
@@ -886,6 +963,10 @@ void UI_Main::M_Menu_Open_Cmd_f_( bool modal )
 		return;
 	if( trap::Cmd_Argc() < 2 )
 		return;
+
+	if( self->hudEditorHost && self->hudEditorHost->isOpen() ) {
+		self->hudEditorHost->close( self, false );
+	}
 
 	Rocket::Core::URL url;
 
@@ -1016,6 +1097,26 @@ void UI_Main::M_Menu_RemoveTVChannel_f( void )
 	}
 
 	self->tvchannels->RemoveChannel( id );
+}
+
+void UI_Main::HudEdit_Cmd_f( void )
+{
+	if( !self || !self->hudEditorHost ) {
+		return;
+	}
+	const int argc = trap::Cmd_Argc();
+	const char *argName = ( argc >= 2 ) ? trap::Cmd_Argv( 1 ) : "";
+	bool isSpecSlot = ( argc >= 3 ) && ( Q_stricmp( trap::Cmd_Argv( 2 ), "spec" ) == 0 );
+	if( argc == 2 ) {
+		if( Q_stricmp( argName, "spec" ) == 0 ) {
+			isSpecSlot = true;
+			argName = "";
+		} else if( Q_stricmp( argName, "client" ) == 0 ) {
+			isSpecSlot = false;
+			argName = "";
+		}
+	}
+	self->hudEditorHost->open( self, argName, self->mousex, self->mousey, isSpecSlot );
 }
 
 // DEBUG

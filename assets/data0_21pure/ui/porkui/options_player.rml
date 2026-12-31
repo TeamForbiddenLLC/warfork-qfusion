@@ -220,6 +220,10 @@
           }
         }
            
+        void editSpecHud()
+        {
+          game.execAppend( 'hud_edit "" spec\n' );
+        }
            
 	</script>
 </head>
@@ -266,10 +270,12 @@
 					<optionsform id="hud-options-form" onsubmit="$OptionsForm_OnSubmit">
 						<div class="title">Player HUD</div>
 						<dataselect id="hud-client" cvar="cg_clientHUD" source="huds.list" fields="name" valuefield="name" realtime="1" onchange="checkHUDTouchSupport();"/>
+						<button id="hud-edit-client-btn" onclick="game.execAppend('hud_edit\n');">Edit</button>
 						<br/>
 
 						<div class="title">Spectator HUD</div>
 						<dataselect id="hud-spec" cvar="cg_specHUD" source="huds.list" fields="name" valuefield="name" realtime="1" onchange="checkHUDTouchSupport();"/>
+						<button id="hud-edit-spec-btn" onclick="editSpecHud();">Edit</button>
 						<br/>
 
 						<div id="hud-notouch">

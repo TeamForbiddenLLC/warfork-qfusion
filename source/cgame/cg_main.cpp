@@ -1270,7 +1270,7 @@ void CG_Init( const char *serverName, unsigned int playerNum,
 
 	CG_ValidateItemList();
 
-	CG_LoadStatusBar();
+	CG_HudReloadActive();
 
 	CG_LoadingString( "" );
 

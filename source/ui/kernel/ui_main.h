@@ -43,6 +43,7 @@ class ModelsDataSource;
 class TVChannelsDataSource;
 class GameAjaxDataSource;
 class BlockedPlayersDataSource;
+class UI_HudEditorHost;
 
 class LevelShotFormatter;
 class DatetimeFormatter;
@@ -89,6 +90,7 @@ public:
 	static void M_Menu_Close_f( void );	
 	static void M_Menu_AddTVChannel_f( void );
 	static void M_Menu_RemoveTVChannel_f( void );
+	static void HudEdit_Cmd_f( void );
 
 	// pops all documents from stack and inserts a new one _if_ the quickMenuURL is different
 	static void M_Menu_Quick_f( void );
@@ -106,6 +108,8 @@ public:
 	// Public methods
 	void forceUI( bool force );
 	void showUI( bool show );
+	bool isMenuVisible( void ) const { return menuVisible; }
+	void refreshHudsList( void );
 	void showQuickMenu( bool show );
 	bool haveQuickMenu( void );
 
@@ -208,6 +212,7 @@ private:
 	TVChannelsDataSource *tvchannels;
 	GameAjaxDataSource *gameajax;
 	BlockedPlayersDataSource *blockedplayers;
+	UI_HudEditorHost *hudEditorHost;
 
 	UI_Navigation navigations[UI_NUM_CONTEXTS];
 	Rocket::Core::String quickMenuURL;

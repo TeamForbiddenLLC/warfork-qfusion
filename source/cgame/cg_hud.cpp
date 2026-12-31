@@ -524,11 +524,19 @@ static int CG_GetRaceVars( const void* parameter )
 
 		case strafe_an:
 			// optimal strafing angle
-			iNum = Q_rint(100 * (acos((320-320*cg.realFrameTime)/CG_GetSpeed(0))*180/M_PI-45) ); //maybe need to check if speed below 320 is allowed for acos
-			if (iNum > 0)
-				return iNum;
-			else
+			{
+				const float speed = _getspeed();
+				if( speed > 0.0f )
+				{
+					const float ratio = ( 320.0f - 320.0f * cg.realFrameTime ) / speed;
+					if( ratio > -1.0f && ratio < 1.0f )
+					{
+						iNum = Q_rint( 100.0f * ( acosf( ratio ) * 180.0f / (float)M_PI - 45.0f ) );
+						return ( iNum > 0 ) ? iNum : 0;
+					}
+				}
 				return 0;
+			}
 		case move_an:
 			// angle of current moving direction
 			hor_vel[0] = cg.predictedPlayerState.pmove.velocity[0];
@@ -550,7 +558,7 @@ static int CG_GetRaceVars( const void* parameter )
 	}
 }
 
-static int CG_GetAccel( const void* parameter )
+static float CG_ComputeHudAccel( void )
 {
 #define ACCEL_SAMPLE_COUNT 16
 #define ACCEL_SAMPLE_MASK (ACCEL_SAMPLE_COUNT-1)
@@ -558,14 +566,14 @@ static int CG_GetAccel( const void* parameter )
 	float t, dt;
 	float accel;
 	float newSpeed;
-	static float oldSpeed = 0.0;
-	static float oldTime = 0.0;
-	static float accelHistory[ACCEL_SAMPLE_COUNT] = {0.0};
+	static float oldSpeed = 0.0f;
+	static float oldTime = 0.0f;
+	static float accelHistory[ACCEL_SAMPLE_COUNT] = {0.0f};
 	static int sampleCount = 0;
 
 	t = cg.realTime * 0.001f;
 	dt = t - oldTime;
-	if( dt > 0.0 )
+	if( dt > 0.0f )
 	{
 		// raw acceleration
 		newSpeed = _getspeed();
@@ -573,6 +581,11 @@ static int CG_GetAccel( const void* parameter )
 		accelHistory[sampleCount&ACCEL_SAMPLE_MASK] = accel;
 		sampleCount++;
 		oldSpeed = newSpeed;
+		oldTime = t;
+	}
+	else if( dt < 0.0f )
+	{
+		oldSpeed = _getspeed();
 		oldTime = t;
 	}
 
@@ -583,9 +596,76 @@ static int CG_GetAccel( const void* parameter )
 	accel /= (float)(ACCEL_SAMPLE_COUNT);
 
 	if( GS_MatchState() != MATCH_STATE_WARMUP && !GS_RaceGametype() )
-		return 0;
+		return 0.0f;
 
-	return (int)accel;
+	return accel;
+}
+
+static int CG_GetAccel( const void* parameter )
+{
+	return (int)CG_ComputeHudAccel();
+}
+
+static float CG_NormalizeHudAngle180( float angle )
+{
+	if( !( angle == angle ) ) // NaN guard
+		return 0.0f;
+	angle = fmodf( angle, 360.0f );
+	if( angle > 180.0f )
+		angle -= 360.0f;
+	else if( angle < -180.0f )
+		angle += 360.0f;
+	return angle;
+}
+
+void CG_GetHudStrafeState( float *out_diff_angle, float *out_opt_angle, float *out_move_angle, float *out_accel )
+{
+	float diff_angle = 0.0f;
+	float opt_angle = 0.0f;
+	float move_angle = 0.0f;
+	const float accel = CG_ComputeHudAccel();
+
+	if( GS_MatchState() == MATCH_STATE_WARMUP || GS_RaceGametype() )
+	{
+		vec3_t hor_vel, view_dir, an;
+		hor_vel[0] = cg.predictedPlayerState.pmove.velocity[0];
+		hor_vel[1] = cg.predictedPlayerState.pmove.velocity[1];
+		hor_vel[2] = 0.0f;
+
+		const float speed = VectorLength( hor_vel );
+		VecToAngles( hor_vel, an );
+		AngleVectors( cg.predictedPlayerState.viewangles, view_dir, NULL, NULL );
+
+		move_angle = CG_NormalizeHudAngle180( an[YAW] );
+		diff_angle = CG_NormalizeHudAngle180( cg.predictedPlayerState.viewangles[YAW] - an[YAW] );
+
+		if( DotProduct( hor_vel, view_dir ) < 0.0f )
+		{
+			if( diff_angle < 0.0f )
+				diff_angle = 180.0f + diff_angle;
+			else
+				diff_angle = -180.0f + diff_angle;
+		}
+
+		if( speed > 0.0f )
+		{
+			const float ratio = ( 320.0f - 320.0f * cg.realFrameTime ) / speed;
+			if( ratio > -1.0f && ratio < 1.0f )
+			{
+				const float deg = acosf( ratio ) * ( 180.0f / (float)M_PI ) - 45.0f;
+				opt_angle = ( deg > 0.0f ) ? deg : 0.0f;
+			}
+		}
+	}
+
+	if( out_diff_angle )
+		*out_diff_angle = diff_angle;
+	if( out_opt_angle )
+		*out_opt_angle = opt_angle;
+	if( out_move_angle )
+		*out_move_angle = move_angle;
+	if( out_accel )
+		*out_accel = accel;
 }
 
 static int CG_GetTouchFlip( const void *parameter )
@@ -968,6 +1048,60 @@ void CG_SC_Obituary( void )
 		if( cg_showObituaries->integer & CG_OBITUARY_CONSOLE )
 			CG_LocalPrint( "%s %s%s\n", victim->name, S_COLOR_WHITE, message );
 	}
+}
+
+int CG_GetHudObituaries( cg_hud_obituary_entry_t *out_entries, int max_entries )
+{
+	if( !out_entries || max_entries <= 0 )
+		return 0;
+
+	int next = cg_obituaries_current + 1;
+	if( next >= MAX_OBITUARIES )
+		next = 0;
+
+	int num = 0;
+	int i = next;
+	do
+	{
+		const obituary_t *obr = &cg_obituaries[i];
+		if( obr->type != OBITUARY_NONE && cg.time >= obr->time && cg.time - obr->time <= 5000 )
+			num++;
+		if( ++i >= MAX_OBITUARIES )
+			i = 0;
+	}
+	while( i != next );
+
+	int skip = ( num > max_entries ) ? ( num - max_entries ) : 0;
+	int count = 0;
+
+	i = next;
+	do
+	{
+		const obituary_t *obr = &cg_obituaries[i];
+		if( ++i >= MAX_OBITUARIES )
+			i = 0;
+
+		if( obr->type == OBITUARY_NONE || cg.time < obr->time || cg.time - obr->time > 5000 )
+			continue;
+
+		if( skip > 0 )
+		{
+			skip--;
+			continue;
+		}
+
+		cg_hud_obituary_entry_t *out = &out_entries[count++];
+		out->type = (int)obr->type;
+		out->age_ms = (int)( cg.time - obr->time );
+		Q_strncpyz( out->attacker, COM_RemoveColorTokensExt( obr->attacker, true ), sizeof( out->attacker ) );
+		out->attacker_team = obr->attacker_team;
+		Q_strncpyz( out->victim, COM_RemoveColorTokensExt( obr->victim, true ), sizeof( out->victim ) );
+		out->victim_team = obr->victim_team;
+		out->mod = obr->mod;
+	}
+	while( i != next && count < max_entries );
+
+	return count;
 }
 
 static void CG_DrawObituaries( int x, int y, int align, struct qfontface_s *font, vec4_t color, int width, int height,
@@ -1625,6 +1759,16 @@ static void CG_DrawWeaponCrossQuarter( int ammopass, int quarter, int x, int y, 
 		x += dirx * iw;
 		y += diry * ih;
 	}
+}
+
+float CG_GetHudWeaponCrossAlpha( void )
+{
+	if( cg_hud_weaponcrosstime <= 0.0f )
+		return 0.0f;
+
+	float alpha = cg_hud_weaponcrosstime * 4.0f;
+	clamp( alpha, 0.0f, 1.0f );
+	return alpha;
 }
 
 static void CG_CheckWeaponCross( void )
@@ -4538,7 +4682,7 @@ void CG_ExecuteLayoutProgram( struct cg_layoutnode_s *rootnode, bool touch )
 // Loads the HUD-file recursively. Recursive includes now supported
 // Also processes "preload" statements for graphics pre-loading
 #define HUD_MAX_LVL 16 // maximum levels of recursive file loading
-static char *CG_LoadHUDFile( char *path )
+static char *CG_LoadHUDFile( const char *path )
 {
 	char *rec_fn[HUD_MAX_LVL]; // Recursive filenames...
 	char *rec_buf[HUD_MAX_LVL]; // Recursive file contents buffers
@@ -4914,7 +5058,7 @@ static char *CG_LoadHUDFile( char *path )
 /*
 * CG_LoadStatusBarFile
 */
-static void CG_LoadStatusBarFile( char *path )
+static void CG_LoadStatusBarFile( const char *path )
 {
 	char *opt;
 	int i;
@@ -4955,12 +5099,20 @@ static void CG_LoadStatusBarFile( char *path )
 }
 
 /*
+* CG_LoadLegacyStatusBarFile
+*/
+void CG_LoadLegacyStatusBarFile( const char *path )
+{
+	CG_LoadStatusBarFile( path );
+}
+
+/*
 * CG_LoadStatusBar
 */
 void CG_LoadStatusBar( void )
 {
 	cvar_t *hud = ISREALSPECTATOR() ? cg_specHUD : cg_clientHUD;
-	const char *default_hud = ( ( trap_IN_SupportedDevices() & IN_DEVICE_TOUCHSCREEN ) ? "default_touch" : "default" );
+	const char *default_hud = ( ( trap_IN_SupportedDevices() & IN_DEVICE_TOUCHSCREEN ) ? "default_touch" : "legacy/default" );
 	size_t filename_size;
 	char *filename;
 

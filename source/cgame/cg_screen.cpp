@@ -34,6 +34,7 @@ end of unit intermissions
 
 #include "cg_local.h"
 #include "../qalgo/rng.h"
+#include "../hud/hud_coord.h"
 
 template <typename T, size_t N>
 constexpr size_t ARRAY_COUNT( const T ( &arr )[N] )
@@ -149,7 +150,10 @@ static void CG_DrawCenterString( void )
 	if( scr_center_lines <= 4 )
 		y = cgs.vidHeight*0.35f;
 	else
-		y = 48 * cgs.vidHeight / 600;
+	{
+		hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight );
+		y = (int)floorf( ( 48.0f * 0.6f ) * vp.unit_px + 0.5f );
+	}
 
 	trap_SCR_DrawMultilineString( cgs.vidWidth / 2, y, helpmessage, ALIGN_CENTER_TOP, cgs.vidWidth, 0, font, colorWhite );
 }
@@ -371,6 +375,8 @@ void CG_ScreenInit( void )
 	int i;
 	for( i = 0; i < TOUCHPAD_COUNT; ++i )
 		CG_SetTouchpad( i, -1 );
+
+	CG_HudInit();
 }
 
 /*
@@ -378,6 +384,8 @@ void CG_ScreenInit( void )
 */
 void CG_ScreenShutdown( void )
 {
+	CG_HudShutdown();
+
 	trap_Cmd_RemoveCommand( "gamemenu" );
 	trap_Cmd_RemoveCommand( "sizeup" );
 	trap_Cmd_RemoveCommand( "sizedown" );
@@ -432,8 +440,9 @@ void CG_DrawNet( int x, int y, int w, int h, int align, vec4_t color )
 */
 static int CG_CrosshairDimensions( int x, int y, int size, int align, int *sx, int *sy )
 {
+	hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight );
 	// odd sizes look sharper
-	size = ( int )ceilf( size * (float)( cgs.vidHeight / 600.0f ) ) | 1;
+	size = (int)ceilf( ( (float)size * 0.6f ) * vp.unit_px ) | 1;
 	*sx = CG_HorizontalAlignForWidth( x, align, size );
 	*sy = CG_VerticalAlignForHeight( y, align, size );
 	return size;
@@ -723,9 +732,44 @@ void CG_UpdatePointedNum( void )
 }
 
 /*
-* CG_DrawPlayerNames
+* CG_GetPointedPlayerInfo
 */
-void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
+bool CG_GetPointedPlayerInfo( int *out_entnum, int *out_health, int *out_armor, float *out_alpha )
+{
+	CG_UpdatePointedNum();
+
+	if( cg.pointedNum <= 0 || cg.pointedNum > gs.maxclients )
+		return false;
+
+	centity_t *cent = &cg_entities[cg.pointedNum];
+	if( cent->serverFrame != cg.frame.serverFrame )
+		return false;
+
+	if( cent->current.effects & EF_PLAYER_HIDENAME )
+		return false;
+
+	if( !cgs.clientInfo[cg.pointedNum - 1].name[0] )
+		return false;
+
+	float fadeFrac = ( point_remove_time > cg.time ) ? ( (float)( point_remove_time - cg.time ) / 150.0f ) : 0.0f;
+	clamp( fadeFrac, 0.0f, 1.0f );
+
+	if( out_entnum )
+		*out_entnum = cg.pointedNum;
+	if( out_health )
+		*out_health = pointed_health;
+	if( out_armor )
+		*out_armor = pointed_armor;
+	if( out_alpha )
+		*out_alpha = fadeFrac;
+
+	return true;
+}
+
+/*
+* CG_DrawPlayerNamesInternal
+*/
+static void CG_DrawPlayerNamesInternal( struct qfontface_s *font, vec4_t color, bool draw_pointed )
 {
 	static vec4_t alphagreen = { 0, 1, 0, 0 }, alphared = { 1, 0, 0, 0 }, alphayellow = { 1, 1, 0, 0 }, alphamagenta = { 1, 0, 1, 1 }, alphagrey = { 0.85, 0.85, 0.85, 1 };
 	centity_t *cent;
@@ -736,8 +780,19 @@ void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
 	trace_t trace;
 	int i;
 
-	if( !cg_showPlayerNames->integer && !cg_showPointedPlayer->integer )
+	if( !font )
 		return;
+
+	if( draw_pointed )
+	{
+		if( !cg_showPlayerNames->integer && !cg_showPointedPlayer->integer )
+			return;
+	}
+	else
+	{
+		if( !cg_showPlayerNames->integer || cg.view.thirdperson )
+			return;
+	}
 
 	CG_UpdatePointedNum();
 
@@ -758,7 +813,7 @@ void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
 			continue;
 
 		// only show the pointed player
-		if( !cg_showPlayerNames->integer && ( cent->current.number != cg.pointedNum ) )
+		if( draw_pointed && !cg_showPlayerNames->integer && ( cent->current.number != cg.pointedNum ) )
 			continue;
 
 		if( ( cg_showPlayerNames->integer == 2 ) && ( cent->current.team != cg.predictedPlayerState.stats[STAT_TEAM] ) )
@@ -777,7 +832,8 @@ void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
 
 		Vector4Copy( color, tmpcolor );
 
-		if( cent->current.number != cg.pointedNum )
+		const bool is_pointed = ( draw_pointed && cent->current.number == cg.pointedNum );
+		if( !is_pointed )
 		{
 			if( dist > cg_showPlayerNames_zfar->value )
 				continue;
@@ -811,17 +867,20 @@ void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
 
 		trap_SCR_DrawString( coords[0], coords[1], ALIGN_CENTER_BOTTOM, cgs.clientInfo[i].name, font, tmpcolor );
 
-		// if not the pointed player we are done
-		if( cent->current.number != cg.pointedNum )
+		// if not the pointed player (or in native HUD mode where HUD_W_POINTED_PLAYER draws the bar) we are done
+		if( !is_pointed )
 			continue;
 
 		// pointed player hasn't a health value to be drawn, so skip adding the bars
 		if( pointed_health && cg_showPlayerNames_barWidth->integer > 0 )
 		{
+			hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight );
 			int x, y;
 			int barwidth = trap_SCR_strWidth( "_", font, 0 ) * cg_showPlayerNames_barWidth->integer; // size of 8 characters
-			int barheight = trap_SCR_FontHeight( font ) * 0.25; // quarter of a character height
-			int barseparator = barheight * 0.333;
+			int min_bar_h = max( 1, (int)floorf( 1.5f * vp.unit_px + 0.5f ) );
+			int barheight = max( min_bar_h, (int)floorf( trap_SCR_FontHeight( font ) * 0.25f + 0.5f ) ); // quarter of a character height
+			int barseparator = max( 1, (int)floorf( (float)barheight * 0.333f + 0.5f ) );
+			int container_height = barheight * 2 + barseparator * 3;
 
 			alphagreen[3] = alphared[3] = alphayellow[3] = alphamagenta[3] = alphagrey[3] = tmpcolor[3];
 
@@ -833,7 +892,7 @@ void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
 			y = CG_VerticalAlignForHeight( coords[1], ALIGN_CENTER_TOP, barheight );
 
 			// draw the background box
-			CG_DrawHUDRect( x, y, ALIGN_LEFT_TOP, barwidth, barheight * 3, 100, 100, tmpcolor, NULL );
+			CG_DrawHUDRect( x, y, ALIGN_LEFT_TOP, barwidth, container_height, 100, 100, tmpcolor, NULL );
 
 			y += barseparator;
 
@@ -864,6 +923,22 @@ void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
 }
 
 /*
+* CG_DrawPlayerNames
+*/
+void CG_DrawPlayerNames( struct qfontface_s *font, vec4_t color )
+{
+	CG_DrawPlayerNamesInternal( font, color, true );
+}
+
+/*
+* CG_DrawFloatingPlayerNames
+*/
+void CG_DrawFloatingPlayerNames( struct qfontface_s *font, vec4_t color )
+{
+	CG_DrawPlayerNamesInternal( font, color, false );
+}
+
+/*
 * CG_DrawTeamMates
 */
 void CG_DrawTeamMates( void )
@@ -873,7 +948,8 @@ void CG_DrawTeamMates( void )
 	vec2_t coords;
 	vec4_t color;
 	int i;
-	int pic_size = 18 * cgs.vidHeight / 600;
+	hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight );
+	int pic_size = max( 1, (int)floorf( ( 18.0f * 0.6f ) * vp.unit_px + 0.5f ) );
 
 	if( !cg_showTeamMates->integer )
 		return;
@@ -1093,9 +1169,8 @@ void CG_DrawDamageNumbers() {
 	cg_damageNumbersOffset->integer = 1;
     }
 
-       	int shadowOffset = cg_damageNumbersOffset->integer * cgs.vidHeight / 600;
-       	if( !shadowOffset )
-		shadowOffset = 1;
+       	hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight );
+       	int shadowOffset = max( 1, (int)floorf( ( (float)cg_damageNumbersOffset->integer * 0.6f ) * vp.unit_px + 0.5f ) );
 
         if( !cg_damageNumbersSize->integer )
 		return;
@@ -1617,25 +1692,6 @@ static void CG_SCRDrawViewBlend( void )
 //=======================================================
 
 /*
-* CG_CheckHUDChanges
-*/
-static void CG_CheckHUDChanges( void )
-{
-	// if changed from or to spec, reload the HUD
-	if (cg.specStateChanged) {
-		cg_specHUD->modified = cg_clientHUD->modified = true;
-		cg.specStateChanged = false;
-	}
-
-	cvar_t *hud = ISREALSPECTATOR() ? cg_specHUD : cg_clientHUD;
-	if( hud->modified )
-	{
-		CG_LoadStatusBar();
-		hud->modified = false;
-	}
-}
-
-/*
 * CG_Draw2DView
 */
 void CG_Draw2DView( void )
@@ -1660,13 +1716,7 @@ void CG_Draw2DView( void )
 		cg.motd = NULL;
 	}
 
-	if( cg_showHUD->integer )
-	{
-		CG_CheckHUDChanges();
-		CG_ExecuteLayoutProgram( cg.statusBar, false );
-	}
-
-	CG_UpdateHUDPostDraw();
+	CG_HudDrawActive();
 
 	CG_CheckDamageCrosshair();
 
@@ -1679,7 +1729,8 @@ void CG_Draw2DView( void )
 			CG_DrawCenterString();
 	}
 
-	CG_DrawRSpeeds( cgs.vidWidth, cgs.vidHeight/2 + 8*cgs.vidHeight/600,
+	hud_viewport_t vp = HudComputeViewport( cgs.vidWidth, cgs.vidHeight );
+	CG_DrawRSpeeds( cgs.vidWidth, cgs.vidHeight / 2 + (int)floorf( ( 8.0f * 0.6f ) * vp.unit_px + 0.5f ),
 		ALIGN_RIGHT_TOP, cgs.fontSystemSmall, colorWhite );
 }
 
@@ -1852,8 +1903,11 @@ void CG_TouchFrame( float frametime )
 	{
 		if( cg_showHUD->integer )
 		{
-			CG_CheckHUDChanges();
-			CG_ExecuteLayoutProgram( cg.statusBar, true );
+			CG_HudCheckChanges();
+			if( !CG_HudIsNativeActive() )
+			{
+				CG_ExecuteLayoutProgram( cg.statusBar, true );
+			}
 		}
 
 		// cancel non-existent areas

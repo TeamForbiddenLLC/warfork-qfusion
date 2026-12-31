@@ -42,3 +42,19 @@ tabset tab {
 	display: block;
 	width: 100%;
 }
+
+#hud-client, #hud-spec {
+	width: 24%;
+	vertical-align: middle;
+}
+
+#hud-edit-client-btn, #hud-edit-spec-btn {
+	display: inline-block;
+	width: 56dp;
+	vertical-align: middle;
+	height: 1.8em;
+	line-height: 1.8em;
+	padding: 3dp 8dp;
+	margin-left: 6dp;
+	margin-bottom: 8dp;
+}

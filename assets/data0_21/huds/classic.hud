@@ -1,69 +1,733 @@
+// Warfork Classic Native HUD Profile (1/360 viewport-height units)
+// Ported from legacy assets/data0_21/huds/legacy/classic.hud
 
-// Scripting by ETR (ETR@lovesow.net)
-// I've commented most of the .hud files, 
-// to make it semi-understandable.
-// This hud supports all .hud features.
+hud "Classic" {
+	author "ETR (Warfork Classic)";
+	scale 1.0;
+	safe_aspect 16:9;
+	safe_margin 0.0;
+	grid 2.0;
 
-// This HUD uses modified scripts from:
-// - kro (pwn hud) - spread in fragcounter - (basewsw)
-// - mapi (wa-wa-hud) - health/armor bars - http://www.warsow.net/forum/viewtopic.php?id=12716
-// - warsow hud (basewsw)
+	widget zoom {
+		type zoom;
+		enabled 1;
+		safe_area 0;
+		z_order -25;
+		anchor left top;
+		pivot left top;
+		pos 0px 0px;
+		size 100% 100%;
+		vis playing chasing !postmatch;
+		fg 0.0 1.0 1.0 1.0;
+	}
 
-setFontFamily con_fontSystem
-setFontSize con_fontSystemSmall
+	widget scoreboard_dim {
+		type custom_box;
+		enabled 1;
+		safe_area 0;
+		z_order -20;
+		anchor left top;
+		pivot left top;
+		pos 0px 0px;
+		size 100% 100%;
+		vis scoreboard;
+		bg 0.0 0.0 0.0 0.3;
+	}
 
-include zoom
-include damage_indicator_screen
-include crosshair
-include damage_numbers
+	widget damage_indicator {
+		type damage_indicator;
+		enabled 1;
+		safe_area 0;
+		z_order -10;
+		anchor left top;
+		pivot left top;
+		pos 0px 0px;
+		size 100% 100%;
+		vis playing chasing;
+		fg 0.8 0.0 0.0 1.0;
+	}
 
-include team_info
-include ammo
-include ammo_warning
+	widget damage_numbers {
+		type damage_numbers;
+		enabled 1;
+		safe_area 0;
+		z_order -9;
+		anchor left top;
+		pivot left top;
+		pos 0px 0px;
+		size 100% 100%;
+		vis playing chasing;
+	}
 
-if %TUTORIAL == 0
-include scores
-include times
-endif
+	widget teammates {
+		type teammates;
+		enabled 1;
+		safe_area 0;
+		z_order -8;
+		anchor left top;
+		pivot left top;
+		pos 0px 0px;
+		size 100% 100%;
+		vis team !race !tutorial !scoreboard;
+	}
 
-include obituaries
-include voices
-include powerups
-include picked_up_item
-include item_timers
-include chasing
-include health
-include armor
+	widget team_bar_left {
+		type custom_box;
+		enabled 1;
+		safe_area 1;
+		z_order -5;
+		anchor left bottom;
+		pivot left bottom;
+		pos 0hu -8.4hu;
+		size 85.625% 16.8hu;
+		vis playing chasing;
+		bg 0.25 0.25 0.25 0.25;
+		team_color 1;
+	}
 
-if %TUTORIAL == 0
-include frags
-endif
+	widget team_bar_right {
+		type custom_box;
+		enabled 1;
+		safe_area 1;
+		z_order -5;
+		anchor right bottom;
+		pivot right bottom;
+		pos 0hu -8.4hu;
+		size 11.875% 16.8hu;
+		vis playing chasing;
+		bg 0.25 0.25 0.25 0.25;
+		team_color 1;
+	}
 
-include net
-include pointing
-include help_message
-include fps
+	widget crosshair {
+		type crosshair;
+		enabled 1;
+		safe_area 0;
+		z_order 50;
+		anchor center middle;
+		pivot center middle;
+		pos 0hu 0hu;
+		size 48hu 48hu;
+		vis playing chasing !scoreboard;
+		fg 1.0 1.0 1.0 1.0;
+	}
 
-if %TUTORIAL == 0
-include clock
-endif
+	widget health {
+		type health;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor left bottom;
+		pivot left bottom;
+		pos 6.0hu -5.4hu;
+		size 96.0hu 22.8hu;
+		vis playing chasing !race;
+		font con_fontSystem 11.0 bold;
+		fg 0.5 0.28 0.63 1.0;
+		accent 1.0 1.0 1.0 0.3;
+		bg 0.2 0.2 0.2 0.6;
+		border_color 0.0 0.0 0.0 1.0;
+		border 1.8hu;
+		padding 1.8 1.8;
+		bar_mode horizontal;
+		text_align left;
+		icon_size 19.2;
+		show_icon 1;
+		show_bar 1;
+		show_value 1;
+		numeric_sprites 1;
+		value_white 1;
+		bar_solid 1;
+		digit_size 15.6;
 
-include speed
-include weaponlist
-include keystate
-include awards
-include minimap
-include weaponcross
-include download
-include chat
-include strafe
-include stunned
+		rule health <= 60 { fg 0.5 0.28 0.63 0.6; }
+		rule health <= 30 { fg 0.5 0.28 0.63 0.3; }
+	}
 
-//adds transparent dark background if scoreboard is shown
-if %SCOREBOARD == 1
-setCursor 0 0
-setAlign 0 0
-setSize 800 600
-setColor 0 0 0 0.3
-drawPicByName *whiteImage
-endif
+	widget armor {
+		type armor;
+		parent health;
+		enabled 1;
+		safe_area 1;
+		parent_vis 0;
+		z_order 10;
+		anchor right bottom;
+		pivot left bottom;
+		pos 0hu 0hu;
+		size 96.0hu 22.8hu;
+		vis playing chasing !race;
+		font con_fontSystem 11.0 bold;
+		fg 1.0 0.34 0.0 1.0;
+		accent 1.0 1.0 1.0 0.3;
+		bg 0.2 0.2 0.2 0.6;
+		border_color 0.0 0.0 0.0 1.0;
+		border 1.8hu;
+		padding 1.8 1.8;
+		bar_mode horizontal;
+		text_align left;
+		icon_size 19.2;
+		show_icon 1;
+		show_bar 1;
+		show_value 1;
+		numeric_sprites 1;
+		value_white 1;
+		bar_solid 1;
+		digit_size 15.6;
+
+		rule armor <= 60 { fg 1.0 0.34 0.0 0.6; }
+		rule armor <= 30 { fg 1.0 0.34 0.0 0.3; }
+	}
+
+	widget ammo {
+		type ammo;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor right bottom;
+		pivot right middle;
+		pos -15.0hu -18.0hu;
+		size 38.4hu 38.4hu;
+		vis playing chasing !race;
+		font con_fontSystem 7.2 normal;
+		fg 1.0 1.0 1.0 1.0;
+		bg 0.0 0.0 0.0 0.0;
+		bar_mode none;
+		text_align center;
+		icon_size 38.4;
+		show_icon 1;
+		show_bar 0;
+		show_value 1;
+		numeric_sprites 1;
+		overlay 1;
+		digit_size 19.2;
+		value_offset_x 10.2;
+		value_offset_y -6.6;
+
+		rule ammo_low == 1 { fg 0.5 0.5 0.5 1.0; }
+	}
+
+	widget ammo_warning {
+		type ammo_warning;
+		enabled 1;
+		safe_area 1;
+		z_order 20;
+		anchor center middle;
+		pivot center middle;
+		pos 0hu 22.0hu;
+		size 140hu 30hu;
+		vis playing chasing !race !instagib;
+		font con_fontSystem 7.2 normal;
+		text_shadow 1;
+		shadow_offset 1px;
+		shadow_color 0.0 0.0 0.0 0.8;
+		fg 1.0 0.0 0.0 0.8;
+		text_align center;
+		icon_size 14.4;
+		show_icon 1;
+		show_value 1;
+
+		rule ammo_low == 1 { fg 1.0 1.0 1.0 0.8; }
+	}
+
+	widget weapon_bar {
+		type weapon_bar;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor right bottom;
+		pivot right bottom;
+		pos -90.0hu -5.4hu;
+		size 190.0hu 20.0hu;
+		vis playing chasing !instagib;
+		font con_fontSystem 8.4 bold;
+		fg 1.0 1.0 1.0 1.0;
+		layout horizontal;
+		icon_size 19.2;
+		spacing 1.5;
+		show_icon 1;
+		show_value 1;
+		numeric_sprites 1;
+		ammo_offset -1.2 -6.6;
+		ammo_size 8.4;
+	}
+
+	widget weapon_cross {
+		type weapon_cross;
+		enabled 1;
+		safe_area 1;
+		z_order 30;
+		anchor center middle;
+		pivot center middle;
+		pos 0hu 0hu;
+		size 160hu 160hu;
+		vis playing chasing !instagib;
+		font con_fontSystem 9.0 bold;
+		fg 1.0 1.0 1.0 1.0;
+		icon_size 30.0;
+		spacing 1.2;
+		show_icon 1;
+		show_value 1;
+		numeric_sprites 1;
+	}
+
+	widget clock {
+		type clock;
+		enabled 1;
+		safe_area 1;
+		z_order 15;
+		anchor center top;
+		pivot center top;
+		pos 0hu 2.0hu;
+		size 100hu 24hu;
+		vis !tutorial;
+		font "Virtue" 16.4 normal;
+		text_shadow 1;
+		shadow_offset 2px;
+		shadow_color 0.0 0.0 0.0 1.0;
+		fg 1.0 1.0 0.6 1.0;
+		accent 0.4 1.0 0.4 0.5;
+		text_align center;
+		show_label 1;
+		show_value 1;
+		sublabel_size 7.5;
+		sublabel_offset 6.0;
+
+		rule pickup_item == red_armor { fg 1.0 0.0 0.0 1.0; }
+		rule pickup_item == yellow_armor { fg 1.0 1.0 0.0 1.0; }
+		rule pickup_item == green_armor { fg 0.0 1.0 0.0 1.0; }
+		rule pickup_item == mega_health { fg 1.0 0.0 1.0 1.0; }
+		rule pickup_item == quad { fg 1.0 0.5 0.0 1.0; }
+		rule pickup_item == warshell { fg 0.0 1.0 1.0 1.0; }
+	}
+
+	widget scores_team {
+		type scores_team;
+		enabled 1;
+		safe_area 1;
+		z_order 12;
+		anchor center top;
+		pivot center top;
+		pos 0hu 4.2hu;
+		size 240hu 16.8hu;
+		vis team !tutorial;
+		font con_fontSystem 12.0 bold;
+		fg 1.0 1.0 1.0 1.0;
+		team_color 1;
+		spacing 90.0;
+		show_value 1;
+		numeric_sprites 1;
+		score_mode alpha_beta;
+		enemy_alpha 0.6;
+	}
+
+	widget scores_individual {
+		type scores_individual;
+		enabled 1;
+		safe_area 1;
+		z_order 12;
+		anchor left bottom;
+		pivot left bottom;
+		pos 6.0hu -30.0hu;
+		size 96.0hu 11.0hu;
+		vis !race !tutorial;
+		font con_fontSystem 8.0 normal;
+		text_shadow 1;
+		shadow_offset 1px;
+		shadow_color 0.0 0.0 0.0 1.0;
+		fg 1.0 1.0 1.0 1.0;
+		show_label 1;
+		show_value 1;
+		numeric_sprites 1;
+		classic_mode 1;
+		digit_size 9.6;
+
+		rule score < 0 { fg 1.0 0.2 0.2 1.0; }
+	}
+
+	widget race_timers {
+		type race_timers;
+		enabled 1;
+		safe_area 1;
+		z_order 12;
+		anchor center bottom;
+		pivot center bottom;
+		pos 0hu -36.0hu;
+		size 380hu 24hu;
+		vis race !tutorial;
+		font con_fontSystem 9.0 normal;
+		text_shadow 1;
+		shadow_offset 1px;
+		shadow_color 0.0 0.0 0.0 1.0;
+		fg 1.0 1.0 1.0 1.0;
+		accent 1.0 1.0 1.0 1.0;
+		layout horizontal;
+		text_align center;
+		spacing 8.0;
+		show_label 1;
+		show_value 1;
+	}
+
+	widget powerups {
+		type powerups;
+		enabled 1;
+		safe_area 1;
+		z_order 15;
+		anchor center bottom;
+		pivot center bottom;
+		pos 0hu -36.6hu;
+		size 36hu 54hu;
+		vis playing chasing !race;
+		font con_fontSystem 10.0 bold;
+		fg 1.0 1.0 1.0 1.0;
+		layout vertical;
+		icon_size 18.0;
+		spacing 0.0;
+		show_icon 1;
+		show_value 1;
+		numeric_sprites 1;
+	}
+
+	widget pickup {
+		type pickup;
+		enabled 1;
+		safe_area 1;
+		z_order 15;
+		anchor right bottom;
+		pivot right bottom;
+		pos -6.0hu -40.0hu;
+		size 160hu 14hu;
+		vis playing chasing;
+		font con_fontSystem 8.0 normal;
+		text_shadow 1;
+		shadow_offset 1px;
+		shadow_color 0.0 0.0 0.0 1.0;
+		fg 1.0 1.0 0.6 1.0;
+		text_align right;
+		show_icon 0;
+		show_value 1;
+	}
+
+	widget stunned {
+		type stunned;
+		enabled 1;
+		safe_area 1;
+		z_order 25;
+		anchor right top;
+		pivot right bottom;
+		pos -3.0hu 120.0hu;
+		size 80hu 14hu;
+		vis playing chasing;
+		font con_fontSystem 8.0 bold;
+		fg 1.0 0.0 0.0 1.0;
+		text_align right;
+	}
+
+	widget item_timers {
+		type item_timers;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor left top;
+		pivot left top;
+		pos 4.8hu 123.0hu;
+		size 48hu 144hu;
+		vis !race !tutorial;
+		font con_fontSystem 8.0 bold;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 1.0;
+		icon_size 14.4;
+		spacing 3.6;
+		show_icon 1;
+		show_label 0;
+		show_value 1;
+		numeric_sprites 1;
+	}
+
+	widget obituaries {
+		type obituaries;
+		enabled 1;
+		safe_area 1;
+		z_order 5;
+		anchor right top;
+		pivot right top;
+		pos -3.6hu 10.8hu;
+		size 180hu 84hu;
+		vis !race !tutorial;
+		font "Virtue" 7.2 normal;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 1.0;
+		text_align right;
+		icon_size 9.6;
+		spacing 2.0;
+		show_icon 1;
+	}
+
+	widget voices {
+		type voices;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor left middle;
+		pivot left middle;
+		pos 6.0hu 0hu;
+		size 180hu 84hu;
+		font con_fontSystem 7.2 normal;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 1.0;
+		text_align left;
+		icon_size 10.8;
+		spacing 2.0;
+		show_icon 1;
+	}
+
+	widget chat {
+		type chat;
+		enabled 1;
+		safe_area 1;
+		z_order 20;
+		anchor left bottom;
+		pivot left bottom;
+		pos 6.0hu -48.0hu;
+		size 360hu 78hu;
+		font con_fontSystem 7.2 normal;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 1.0;
+		bg 0.0 0.0 0.0 1.0;
+		padding 4.2 3.6;
+		bg_texture "gfx/2d/chat1";
+	}
+
+	widget awards {
+		type awards;
+		enabled 1;
+		safe_area 1;
+		z_order 25;
+		anchor center top;
+		pivot center top;
+		pos 0hu 66.0hu;
+		size 240hu 36hu;
+		font "Hemi Head" 12.0 normal;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 1.0;
+		text_align center;
+	}
+
+	widget pointed_player {
+		type pointed_player;
+		enabled 1;
+		safe_area 1;
+		z_order 15;
+		anchor center middle;
+		pivot center middle;
+		pos 0hu 19.2hu;
+		size 120hu 22hu;
+		vis playing chasing;
+		font con_fontSystem 7.2 normal;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 1.0;
+		text_align center;
+		bar_mode horizontal;
+		show_bar 1;
+	}
+
+	widget team_info {
+		type team_info;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor right bottom;
+		pivot right bottom;
+		pos -3.0hu -60.0hu;
+		size 180hu 96hu;
+		vis team !race !tutorial;
+		font con_fontSystem 8.2 normal;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 0.9;
+		text_align right;
+		show_icon 1;
+		show_value 1;
+	}
+
+	widget team_status {
+		type team_status;
+		enabled 1;
+		safe_area 1;
+		z_order 12;
+		anchor center bottom;
+		pivot center bottom;
+		pos 0hu -66.0hu;
+		size 220hu 44hu;
+		vis team !race !tutorial;
+		font con_fontSystem 7.2 normal;
+		text_shadow 1;
+		shadow_offset 0.6hu;
+		shadow_color 0.0 0.0 0.0 0.85;
+		fg 1.0 1.0 1.0 1.0;
+		text_align center;
+		show_icon 1;
+		show_bar 1;
+		show_value 1;
+	}
+
+	widget speed {
+		type speed;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor center middle;
+		pivot center top;
+		pos 0hu 60.0hu;
+		size 64hu 10hu;
+		vis !scoreboard;
+		font "Virtue" 7.2 normal;
+		text_shadow 1;
+		shadow_offset 1px;
+		shadow_color 0.0 0.0 0.0 1.0;
+		fg 0.5 1.0 0.5 1.0;
+		text_align center;
+		show_value 1;
+		numeric_sprites 0;
+	}
+
+	widget strafe {
+		type strafe;
+		enabled 1;
+		safe_area 0;
+		z_order 15;
+		anchor left top;
+		pivot left top;
+		pos 0px 0px;
+		size 100% 100%;
+		vis playing;
+		fg 1.0 1.0 1.0 1.0;
+		fullscreen 1;
+	}
+
+	widget keystate {
+		type keystate;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor right top;
+		pivot right top;
+		pos -12.6hu 139.2hu;
+		size 60hu 79hu;
+		vis playing chasing !scoreboard;
+		fg 1.0 1.0 1.0 1.0;
+		icon_size 19.2;
+		spacing 0.6;
+		show_icon 1;
+	}
+
+	widget fps {
+		type fps;
+		enabled 1;
+		safe_area 1;
+		z_order 10;
+		anchor right top;
+		pivot right top;
+		pos -2.4hu 2.4hu;
+		size 48hu 7.2hu;
+		font "Virtue" 7.2 normal;
+		text_shadow 1;
+		shadow_offset 1px;
+		shadow_color 0.0 0.0 0.0 0.9;
+		fg 1.0 1.0 1.0 0.95;
+		text_align right;
+		show_value 1;
+		numeric_sprites 0;
+	}
+
+	widget net_icon {
+		type net_icon;
+		enabled 1;
+		safe_area 1;
+		z_order 20;
+		anchor left top;
+		pivot left top;
+		pos 0hu 38.4hu;
+		size 19.2hu 19.2hu;
+		vis !demo;
+		fg 1.0 1.0 1.0 1.0;
+		show_icon 1;
+	}
+
+	widget chasing {
+		type chasing;
+		enabled 1;
+		safe_area 1;
+		z_order 15;
+		anchor center top;
+		pivot center top;
+		pos 0hu 38.4hu;
+		size 180hu 14hu;
+		vis chasing;
+		font "Virtue" 10.0 normal;
+		fg 1.0 1.0 1.0 0.8;
+		text_align center;
+		show_icon 0;
+	}
+
+	widget help_message {
+		type help_message;
+		enabled 1;
+		safe_area 1;
+		z_order 25;
+		anchor center top;
+		pivot center top;
+		pos 0hu 54.0hu;
+		size 360hu 64hu;
+		vis !scoreboard;
+		font con_fontSystem 8.0 normal;
+		fg 1.0 1.0 1.0 0.5;
+		text_align center;
+	}
+
+	widget download {
+		type download;
+		enabled 1;
+		safe_area 1;
+		z_order 30;
+		anchor center middle;
+		pivot center bottom;
+		pos 0hu 90.0hu;
+		size 96.0hu 16.8hu;
+		font con_fontSystem 7.2 normal;
+		fg 1.0 1.0 1.0 1.0;
+		accent 1.0 0.5 0.0 1.0;
+		bg 1.0 0.5 0.0 0.5;
+		bar_mode horizontal;
+		show_bar 1;
+		show_label 1;
+		show_value 1;
+	}
+
+	widget minimap {
+		type minimap;
+		enabled 1;
+		safe_area 1;
+		z_order 5;
+		anchor left top;
+		pivot left top;
+		pos 0.6hu 0.6hu;
+		size 132.0hu 132.0hu;
+		vis !scoreboard;
+		fg 0.8 0.8 0.8 1.0;
+		show_players 1;
+		show_items 0;
+	}
+}

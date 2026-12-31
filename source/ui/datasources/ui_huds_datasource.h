@@ -18,12 +18,12 @@ public:
 	void GetRow( StringList& row, const String& table, int row_index, const StringList& columns );
 	int GetNumRows( const String& table );
 
+	// refreshes the table from huds/*.hud on disk
+	void UpdateHudsList( void );
+
 private:
 	typedef std::vector<std::string> HudList;
 	HudList hudsList;
-
-	// populates the table
-	void UpdateHudsList( void );
 };
 
 }
