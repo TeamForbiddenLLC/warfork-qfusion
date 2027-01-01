@@ -50,8 +50,17 @@ static VkSurfaceKHR __VK_CreateWindowSurface( const struct RIWindowHandle_s *win
 	#endif
 	#ifdef VK_USE_PLATFORM_WIN32_KHR
 		case RI_WINDOW_WIN32: {
+			HWND hwnd = (HWND)windowHandle->windows.hwnd;
+			if( !hwnd ) {
+				Com_Printf( S_COLOR_RED "Swapchain: Win32 HWND is NULL\n" );
+				return VK_NULL_HANDLE;
+			}
+			HINSTANCE hinstance = (HINSTANCE)GetWindowLongPtrW( hwnd, GWLP_HINSTANCE );
+			if( !hinstance )
+				hinstance = GetModuleHandleW( NULL );
 			VkWin32SurfaceCreateInfoKHR win32SurfaceInfo = { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
-			win32SurfaceInfo.hwnd = (HWND)windowHandle->windows.hwnd;
+			win32SurfaceInfo.hinstance = hinstance;
+			win32SurfaceInfo.hwnd = hwnd;
 			result = vkCreateWin32SurfaceKHR( RIGetVkInstance(), &win32SurfaceInfo, NULL, &surface );
 			break;
 		}
@@ -99,9 +108,15 @@ static VkExtent2D __VK_ResolveSwapchainExtent( const VkSurfaceCapabilitiesKHR *c
 static VkPresentModeKHR __VK_SelectPresentMode( struct RIDevice_s *dev, VkSurfaceKHR surface, bool vsync )
 {
 	uint32_t presentModeCount = 0;
-	VK_WrapResult( vkGetPhysicalDeviceSurfacePresentModesKHR( dev->physicalAdapter.vk.physicalDevice, surface, &presentModeCount, NULL ) );
+	if( !VK_WrapResult( vkGetPhysicalDeviceSurfacePresentModesKHR( dev->physicalAdapter.vk.physicalDevice, surface, &presentModeCount, NULL ) ) || presentModeCount == 0 ) {
+		return VK_PRESENT_MODE_FIFO_KHR;
+	}
 	VkPresentModeKHR *supportedPresentMode = malloc( presentModeCount * sizeof( VkPresentModeKHR ) );
-	VK_WrapResult( vkGetPhysicalDeviceSurfacePresentModesKHR( dev->physicalAdapter.vk.physicalDevice, surface, &presentModeCount, supportedPresentMode ) );
+	if( !supportedPresentMode ||
+		!VK_WrapResult( vkGetPhysicalDeviceSurfacePresentModesKHR( dev->physicalAdapter.vk.physicalDevice, surface, &presentModeCount, supportedPresentMode ) ) ) {
+		free( supportedPresentMode );
+		return VK_PRESENT_MODE_FIFO_KHR;
+	}
 
 	// The VK_PRESENT_MODE_FIFO_KHR mode must always be present as per spec
 	// This mode waits for the vertical blank ("v-sync")
@@ -123,6 +138,39 @@ static VkPresentModeKHR __VK_SelectPresentMode( struct RIDevice_s *dev, VkSurfac
 	}
 	free( supportedPresentMode );
 	return presentMode;
+}
+
+static VkCompositeAlphaFlagBitsKHR __VK_SelectCompositeAlpha( VkCompositeAlphaFlagsKHR supported )
+{
+	const VkCompositeAlphaFlagBitsKHR preferred[] = {
+		VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+		VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+		VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+		VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
+	};
+	for( size_t i = 0; i < Q_ARRAY_COUNT( preferred ); i++ ) {
+		if( supported & preferred[i] )
+			return preferred[i];
+	}
+	return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+}
+
+static VkSurfaceTransformFlagBitsKHR __VK_SelectPreTransform( const VkSurfaceCapabilitiesKHR *caps )
+{
+	if( caps->supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR )
+		return VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+	return caps->currentTransform;
+}
+
+static VkImageUsageFlags __VK_SelectSwapchainUsage( const VkSurfaceCapabilitiesKHR *caps )
+{
+	VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+	if( caps->supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ) {
+		usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+	} else {
+		Com_Printf( S_COLOR_YELLOW "Swapchain: surface lacks TRANSFER_SRC usage; screenshots may be unavailable\n" );
+	}
+	return usage;
 }
 
 // Fetches the swapchain images, bounded by the array capacity rather than trusting the driver count.
@@ -177,14 +225,33 @@ int InitRISwapchain( struct RIDevice_s *dev, struct RISwapchainDesc_s *init, str
 
 		VkSurfaceCapabilitiesKHR surfaceCaps = { 0 };
 		result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR( dev->physicalAdapter.vk.physicalDevice, swapchain->vk.surface, &surfaceCaps );
-		VK_WrapResult( result );
+		if( !VK_WrapResult( result ) ) {
+			vkDestroySurfaceKHR( RIGetVkInstance(), swapchain->vk.surface, NULL );
+			memset( swapchain, 0, sizeof( struct RISwapchain_s ) );
+			return RI_FAIL;
+		}
 
 		uint32_t numSurfaceFormats = 0;
 		result = vkGetPhysicalDeviceSurfaceFormatsKHR( dev->physicalAdapter.vk.physicalDevice, swapchain->vk.surface, &numSurfaceFormats, NULL );
-		VK_WrapResult( result );
+		if( !VK_WrapResult( result ) || numSurfaceFormats == 0 ) {
+			Com_Printf( S_COLOR_RED "Swapchain: no surface formats available\n" );
+			vkDestroySurfaceKHR( RIGetVkInstance(), swapchain->vk.surface, NULL );
+			memset( swapchain, 0, sizeof( struct RISwapchain_s ) );
+			return RI_FAIL;
+		}
 		VkSurfaceFormatKHR *surfaceFormats = malloc( sizeof( VkSurfaceFormatKHR ) * numSurfaceFormats );
+		if( !surfaceFormats ) {
+			vkDestroySurfaceKHR( RIGetVkInstance(), swapchain->vk.surface, NULL );
+			memset( swapchain, 0, sizeof( struct RISwapchain_s ) );
+			return RI_FAIL;
+		}
 		result = vkGetPhysicalDeviceSurfaceFormatsKHR( dev->physicalAdapter.vk.physicalDevice, swapchain->vk.surface, &numSurfaceFormats, surfaceFormats );
-		VK_WrapResult( result );
+		if( !VK_WrapResult( result ) || numSurfaceFormats == 0 ) {
+			free( surfaceFormats );
+			vkDestroySurfaceKHR( RIGetVkInstance(), swapchain->vk.surface, NULL );
+			memset( swapchain, 0, sizeof( struct RISwapchain_s ) );
+			return RI_FAIL;
+		}
 		VkSurfaceFormatKHR *selectedSurf = surfaceFormats;
 		{
 			uint32_t ( *priorityHandler )( const VkSurfaceFormatKHR *surface ) = __priority_BT709_G22_8BIT;
@@ -236,12 +303,12 @@ int InitRISwapchain( struct RIDevice_s *dev, struct RISwapchainDesc_s *init, str
 			swapChainCreateInfo.imageColorSpace = selectedSurf->colorSpace;
 			swapChainCreateInfo.imageExtent = extent;
 			swapChainCreateInfo.imageArrayLayers = 1;
-			swapChainCreateInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+			swapChainCreateInfo.imageUsage = __VK_SelectSwapchainUsage( &surfaceCaps );
 			swapChainCreateInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 			swapChainCreateInfo.queueFamilyIndexCount = 0;
 			swapChainCreateInfo.pQueueFamilyIndices = NULL;
-			swapChainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-			swapChainCreateInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+			swapChainCreateInfo.preTransform = __VK_SelectPreTransform( &surfaceCaps );
+			swapChainCreateInfo.compositeAlpha = __VK_SelectCompositeAlpha( surfaceCaps.supportedCompositeAlpha );
 			swapChainCreateInfo.presentMode = presentMode;
 			swapChainCreateInfo.clipped = VK_TRUE;
 			swapChainCreateInfo.oldSwapchain = 0;
@@ -612,10 +679,10 @@ int RISwapchainResize( struct RIDevice_s *dev, struct RISwapchain_s *swapchain, 
 			swapChainCreateInfo.imageColorSpace = swapchain->vk.imageColorSpace;
 			swapChainCreateInfo.imageExtent = extent;
 			swapChainCreateInfo.imageArrayLayers = 1;
-			swapChainCreateInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+			swapChainCreateInfo.imageUsage = __VK_SelectSwapchainUsage( &surfaceCaps );
 			swapChainCreateInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-			swapChainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-			swapChainCreateInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+			swapChainCreateInfo.preTransform = __VK_SelectPreTransform( &surfaceCaps );
+			swapChainCreateInfo.compositeAlpha = __VK_SelectCompositeAlpha( surfaceCaps.supportedCompositeAlpha );
 			swapChainCreateInfo.presentMode = presentMode;
 			swapChainCreateInfo.clipped = VK_TRUE;
 			swapChainCreateInfo.oldSwapchain = oldSwapchain;

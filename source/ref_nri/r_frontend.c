@@ -296,38 +296,101 @@ rserr_t RF_Init( const char *applicationName, const char *screenshotPrefix, int 
 	backendInit.vk.enableValidationLayer = enableValidation;
 #endif
 
-	if(InitRIRenderer( &backendInit ) != RI_SUCCESS) {
+	if( InitRIRenderer( &backendInit ) != RI_SUCCESS ) {
+		Com_Printf( S_COLOR_RED "RF_Init: failed to initialize RI renderer backend\n" );
+		R_WIN_Shutdown();
 		return rserr_unknown;
 	}
 
 	uint32_t numAdapters = 0;
 	if( EnumerateRIAdapters( NULL, &numAdapters ) != RI_SUCCESS ) {
+		Com_Printf( S_COLOR_RED "RF_Init: failed to enumerate GPU adapters\n" );
+		ShutdownRIRenderer();
+		R_WIN_Shutdown();
 		return rserr_unknown;
 	}
-	assert(numAdapters > 0);
-	struct RIPhysicalAdapter_s* physicalAdapters = alloca(sizeof(struct RIPhysicalAdapter_s) * numAdapters);
-	if(EnumerateRIAdapters( physicalAdapters, &numAdapters ) != RI_SUCCESS) {
+	if( numAdapters == 0 ) {
+		Com_Printf( S_COLOR_RED "RF_Init: no compatible GPU adapters found\n" );
+		ShutdownRIRenderer();
+		R_WIN_Shutdown();
 		return rserr_unknown;
 	}
+	struct RIPhysicalAdapter_s *physicalAdapters = alloca( sizeof( struct RIPhysicalAdapter_s ) * numAdapters );
+	if( EnumerateRIAdapters( physicalAdapters, &numAdapters ) != RI_SUCCESS ) {
+		Com_Printf( S_COLOR_RED "RF_Init: failed to query GPU adapter details\n" );
+		ShutdownRIRenderer();
+		R_WIN_Shutdown();
+		return rserr_unknown;
+	}
+
+#if ( DEVICE_IMPL_VULKAN )
+	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+		for( uint32_t i = 0; i < numAdapters; i++ ) {
+			const struct RIPhysicalAdapter_s *a = &physicalAdapters[i];
+			Com_Printf( "RI Adapter[%u]: %s (vendor=%u, device=0x%04x, type=%u, VK %u.%u.%u, swapchain=%u, vk13=%u)\n",
+						i, a->name, (unsigned)a->vendor, (unsigned)a->deviceId, (unsigned)a->type,
+						VK_API_VERSION_MAJOR( a->vk.apiVersion ),
+						VK_API_VERSION_MINOR( a->vk.apiVersion ),
+						VK_API_VERSION_PATCH( a->vk.apiVersion ),
+						(unsigned)a->vk.isSwapChainSupported,
+						(unsigned)a->vk.isVulkan13Supported );
+		}
+	}
+#endif
+
 	uint32_t selectedAdapterIdx = 0;
-	for( size_t i = 1; i < numAdapters; i++ ) {
-		if( physicalAdapters[i].type > physicalAdapters[selectedAdapterIdx].type )
-			selectedAdapterIdx = i;
-		if( physicalAdapters[i].type < physicalAdapters[selectedAdapterIdx].type )
+	for( uint32_t i = 1; i < numAdapters; i++ ) {
+		const struct RIPhysicalAdapter_s *cand = &physicalAdapters[i];
+		const struct RIPhysicalAdapter_s *best = &physicalAdapters[selectedAdapterIdx];
+#if ( DEVICE_IMPL_VULKAN )
+		if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+			const bool candEligible = cand->vk.isSwapChainSupported && cand->vk.isVulkan13Supported;
+			const bool bestEligible = best->vk.isSwapChainSupported && best->vk.isVulkan13Supported;
+			if( candEligible != bestEligible ) {
+				if( candEligible )
+					selectedAdapterIdx = i;
+				continue;
+			}
+		}
+#endif
+		if( cand->type != best->type ) {
+			if( cand->type > best->type )
+				selectedAdapterIdx = i;
 			continue;
-
-		if( physicalAdapters[i].presetLevel > physicalAdapters[selectedAdapterIdx].presetLevel )
-			selectedAdapterIdx = i;
-		if( physicalAdapters[i].presetLevel < physicalAdapters[selectedAdapterIdx].presetLevel )
+		}
+		if( cand->presetLevel != best->presetLevel ) {
+			if( cand->presetLevel > best->presetLevel )
+				selectedAdapterIdx = i;
 			continue;
-
-		if( physicalAdapters[i].videoMemorySize > physicalAdapters[selectedAdapterIdx].videoMemorySize )
+		}
+		if( cand->videoMemorySize != best->videoMemorySize ) {
+			if( cand->videoMemorySize > best->videoMemorySize )
+				selectedAdapterIdx = i;
+			continue;
+		}
+#if ( DEVICE_IMPL_VULKAN )
+		if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
+			if( cand->vk.apiVersion != best->vk.apiVersion ) {
+				if( cand->vk.apiVersion > best->vk.apiVersion )
+					selectedAdapterIdx = i;
+				continue;
+			}
+		}
+#endif
+		if( cand->systemMemorySize > best->systemMemorySize )
 			selectedAdapterIdx = i;
 	}
+	Com_Printf( "RI Selected Adapter[%u]: %s\n", selectedAdapterIdx, physicalAdapters[selectedAdapterIdx].name );
+
 	struct RIDeviceDesc_s deviceInit = { 0 };
 	deviceInit.physicalAdapter = &physicalAdapters[selectedAdapterIdx];
 	deviceInit.enableAccelStructures = r_accelStructures->integer != 0;
-	InitRIDevice( &deviceInit, &rsh.device );
+	if( InitRIDevice( &deviceInit, &rsh.device ) != RI_SUCCESS ) {
+		Com_Printf( S_COLOR_RED "RF_Init: failed to initialize device for adapter '%s'\n", physicalAdapters[selectedAdapterIdx].name );
+		ShutdownRIRenderer();
+		R_WIN_Shutdown();
+		return rserr_unknown;
+	}
 
 	rf.applicationName = R_CopyString( applicationName );
 	rf.screenshotPrefix = R_CopyString( screenshotPrefix );
@@ -366,7 +429,18 @@ rserr_t RF_Init( const char *applicationName, const char *screenshotPrefix, int 
 	RI_InitResourceUploader( &rsh.device, &rsh.uploader );
 
 	InitRICommandRingBuffer( &rsh.device, &rsh.device.queues[RI_QUEUE_GRAPHICS], &rsh.graphicsCmdRing, NUMBER_FRAMES_FLIGHT, NUMBER_SUBFRAMES_FLIGHT, true );
-	InitRITimeline( &rsh.device, &rsh.frameTimeline );
+	if( InitRITimeline( &rsh.device, &rsh.frameTimeline ) != RI_SUCCESS ) {
+		Com_Printf( S_COLOR_RED "RF_Init: failed to initialize frame timeline\n" );
+		FreeRICommandRingBuffer( &rsh.device, &rsh.graphicsCmdRing );
+		RI_FreeResourceUploader( &rsh.device, &rsh.uploader );
+		for( size_t i = 0; i < NUMBER_FRAMES_FLIGHT; i++ ) {
+			FreeRIScratchAlloc( &rsh.device, &rsh.frameSets[i].uboScratchAlloc );
+		}
+		R_WIN_Shutdown();
+		FreeRIDevice( &rsh.device );
+		ShutdownRIRenderer();
+		return rserr_unknown;
+	}
 	
 	RP_Init();
 
