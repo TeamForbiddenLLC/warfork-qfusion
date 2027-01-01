@@ -34,67 +34,11 @@ VkInstance RIGetVkInstance( void )
 
 #if ( DEVICE_IMPL_VULKAN )
 
-const static char *DefaultDeviceExtension[] = {
-	VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-	VK_KHR_MAINTENANCE1_EXTENSION_NAME,
-	VK_KHR_SHADER_DRAW_PARAMETERS_EXTENSION_NAME,
-	VK_EXT_SHADER_SUBGROUP_BALLOT_EXTENSION_NAME,
-	VK_EXT_SHADER_SUBGROUP_VOTE_EXTENSION_NAME,
-	VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME,
-	VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
-
-	VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME,
-	VK_EXT_DEVICE_FAULT_EXTENSION_NAME,
-	// Live per-heap usage/budget for RIQueryMemoryStats
+// Only enable device extensions ref_nri actually uses. Core 1.1/1.2/1.3 features (dynamic rendering,
+// synchronization2, timeline semaphores, descriptor indexing, dedicated allocation, bind memory 2,
+// maintenance1-4, etc.) are enabled via Vulkan 1.3 core rather than legacy KHR extensions.
+const static char *OptionalDeviceExtensions[] = {
 	VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
-	// Fragment shader interlock extension to be used for ROV type functionality in Vulkan
-	VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME,
-
-	/************************************************************************/
-	// AMD Specific Extensions
-	/************************************************************************/
-	VK_AMD_DRAW_INDIRECT_COUNT_EXTENSION_NAME,
-	VK_AMD_SHADER_BALLOT_EXTENSION_NAME,
-	VK_AMD_GCN_SHADER_EXTENSION_NAME,
-	VK_AMD_BUFFER_MARKER_EXTENSION_NAME,
-	VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME,
-	/************************************************************************/
-	// Multi GPU Extensions
-	/************************************************************************/
-	VK_KHR_DEVICE_GROUP_EXTENSION_NAME,
-	/************************************************************************/
-	// Bindless & Non Uniform access Extensions
-	/************************************************************************/
-	VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME,
-	VK_KHR_MAINTENANCE3_EXTENSION_NAME,
-	// Required by raytracing and the new bindless descriptor API if we use it in future
-	VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME,
-	/************************************************************************/
-	// Shader Atomic Int 64 Extension
-	/************************************************************************/
-	VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME,
-	VK_KHR_SPIRV_1_4_EXTENSION_NAME,
-	// Required by VK_KHR_spirv_1_4
-	VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
-	/************************************************************************/
-	// YCbCr format support
-	/************************************************************************/
-	// Requirement for VK_KHR_sampler_ycbcr_conversion
-	VK_KHR_BIND_MEMORY_2_EXTENSION_NAME,
-	VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME,
-	VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME,
-	VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME,
-	/************************************************************************/
-	// Dynamic rendering
-	/************************************************************************/
-	VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME,
-	VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, // Required by VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME
-	VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME,	 // Required by VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME
-	VK_KHR_MULTIVIEW_EXTENSION_NAME,			 // Required by VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME
-												 /************************************************************************/
-	// Nsight Aftermath
-	/************************************************************************/
-	VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME,
 };
 
 void VK_ConfigureBufferQueueFamilies( VkBufferCreateInfo *info, struct RIQueue_s *queues, size_t numQueues, uint32_t *queueFamilies, size_t reservedLen )
@@ -156,28 +100,18 @@ VkBool32 VKAPI_PTR __VK_DebugUtilsMessenger( VkDebugUtilsMessageSeverityFlagBits
 	switch( messageSeverity ) {
 		case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT:
 			// assert(callbackData->messageIdNumber ==0xc1c74a9c );
-			Com_Printf( "VK ERROR: %s", callbackData->pMessage );
+			Com_Printf( "VK ERROR: %s\n", callbackData->pMessage );
 		 // if( callbackData->messageIdNumber != 0xcc9c32be )
 		 // 	assert( false );
 			break;
 		case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT:
-			Com_Printf( "VK WARNING: %s", callbackData->pMessage );
+			Com_Printf( "VK WARNING: %s\n", callbackData->pMessage );
 			break;
 		default:
-			Com_Printf( "VK INFO: %s", callbackData->pMessage );
+			Com_Printf( "VK INFO: %s\n", callbackData->pMessage );
 			break;
 	}
 	return VK_FALSE;
-}
-
-inline static bool __VK_isExtensionNamesSupported( struct QStrSpan extension, const char **extensions, size_t len )
-{
-	for( size_t i = 0; i < len; i++ ) {
-		if( qStrCompare( qCToStrRef( extensions[i] ), extension ) == 0 ) {
-			return true;
-		}
-	}
-	return false;
 }
 
 inline static bool __VK_isExtensionSupported( const char *targetExt, VkExtensionProperties *properties, size_t numExtensions )
@@ -211,6 +145,10 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 			if( !VK_WrapResult( vkEnumeratePhysicalDeviceGroups( g_renderer.vk.instance, &deviceGroupNum, NULL ) ) ) {
 				return RI_FAIL;
 			}
+			if( deviceGroupNum == 0 ) {
+				*numAdapters = 0;
+				return RI_SUCCESS;
+			}
 
 			if( adapters ) {
 				VkPhysicalDeviceGroupProperties *physicalDeviceGroupProperties = calloc( deviceGroupNum, sizeof( VkPhysicalDeviceGroupProperties ) );
@@ -229,42 +167,55 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 
 					uint32_t extensionNum = 0;
 					vkEnumerateDeviceExtensionProperties( physicalAdapter->vk.physicalDevice, NULL, &extensionNum, NULL );
-					VkExtensionProperties *extensionProperties = malloc( extensionNum * sizeof( VkExtensionProperties ) );
-					vkEnumerateDeviceExtensionProperties( physicalAdapter->vk.physicalDevice, NULL, &extensionNum, extensionProperties );
+					VkExtensionProperties *extensionProperties = extensionNum ? malloc( extensionNum * sizeof( VkExtensionProperties ) ) : NULL;
+					if( extensionProperties )
+						vkEnumerateDeviceExtensionProperties( physicalAdapter->vk.physicalDevice, NULL, &extensionNum, extensionProperties );
+
+					// Query core 1.0 properties first so version-specific property/feature structs are only
+					// chained when the physical device actually implements that Vulkan version.
+					VkPhysicalDeviceProperties baseProps = { 0 };
+					vkGetPhysicalDeviceProperties( physicalAdapter->vk.physicalDevice, &baseProps );
+					const uint32_t deviceApiVersion = baseProps.apiVersion;
 
 					VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
 					VkPhysicalDeviceVulkan11Properties props11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES };
 					VkPhysicalDeviceVulkan12Properties props12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
 					VkPhysicalDeviceVulkan13Properties props13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES };
 					VkPhysicalDeviceIDProperties deviceIDProperties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
-					R_VK_ADD_STRUCT( &properties, &props11 );
-					R_VK_ADD_STRUCT( &properties, &props12 );
-					R_VK_ADD_STRUCT( &properties, &props13 );
-					R_VK_ADD_STRUCT( &properties, &deviceIDProperties );
 
 					VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 					VkPhysicalDeviceVulkan11Features features11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
 					VkPhysicalDeviceVulkan12Features features12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 					VkPhysicalDeviceVulkan13Features features13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
 
-					R_VK_ADD_STRUCT( &features, &features11 );
-					R_VK_ADD_STRUCT( &features, &features12 );
-					R_VK_ADD_STRUCT( &features, &features13 );
-
-					VkPhysicalDevicePresentIdFeaturesKHR presentIdFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR };
-					if( __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_PRESENT_ID_EXTENSION_NAME ) ) ) {
-						R_VK_ADD_STRUCT( &features, &presentIdFeatures );
+					if( deviceApiVersion >= VK_API_VERSION_1_1 ) {
+						R_VK_ADD_STRUCT( &properties, &props11 );
+						R_VK_ADD_STRUCT( &properties, &deviceIDProperties );
+						R_VK_ADD_STRUCT( &features, &features11 );
+					}
+					if( deviceApiVersion >= VK_API_VERSION_1_2 ) {
+						R_VK_ADD_STRUCT( &properties, &props12 );
+						R_VK_ADD_STRUCT( &features, &features12 );
+					}
+					if( deviceApiVersion >= VK_API_VERSION_1_3 ) {
+						R_VK_ADD_STRUCT( &properties, &props13 );
+						R_VK_ADD_STRUCT( &features, &features13 );
 					}
 
-					VkPhysicalDeviceCoherentMemoryFeaturesAMD coherentMemoryFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COHERENT_MEMORY_FEATURES_AMD };
-					if( __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME ) ) ) {
-						R_VK_ADD_STRUCT( &features, &coherentMemoryFeatures );
+					VkPhysicalDevicePresentIdFeaturesKHR presentIdFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR };
+					if( extensionProperties && __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_PRESENT_ID_EXTENSION_NAME ) ) ) {
+						R_VK_ADD_STRUCT( &features, &presentIdFeatures );
 					}
 
 					VkPhysicalDeviceMemoryProperties memoryProperties = { 0 };
 					vkGetPhysicalDeviceMemoryProperties( physicalAdapter->vk.physicalDevice, &memoryProperties );
-					vkGetPhysicalDeviceProperties2( physicalAdapter->vk.physicalDevice, &properties );
-					vkGetPhysicalDeviceFeatures2( physicalAdapter->vk.physicalDevice, &features );
+					if( deviceApiVersion >= VK_API_VERSION_1_1 && vkGetPhysicalDeviceProperties2 && vkGetPhysicalDeviceFeatures2 ) {
+						vkGetPhysicalDeviceProperties2( physicalAdapter->vk.physicalDevice, &properties );
+						vkGetPhysicalDeviceFeatures2( physicalAdapter->vk.physicalDevice, &features );
+					} else {
+						properties.properties = baseProps;
+						vkGetPhysicalDeviceFeatures( physicalAdapter->vk.physicalDevice, &features.features );
+					}
 
 					// Fill desc
 					physicalAdapter->luid = *(uint64_t *)&deviceIDProperties.deviceLUID[0];
@@ -273,11 +224,12 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 					assert( sizeof( physicalAdapter->name ) >= sizeof( properties.properties.deviceName ) );
 					physicalAdapter->vendor = VendorFromID( properties.properties.vendorID );
 					physicalAdapter->vk.apiVersion = properties.properties.apiVersion;
+					physicalAdapter->vk.driverVersion = properties.properties.driverVersion;
 					physicalAdapter->presetLevel = RI_GPU_PRESET_NONE;
 					// selected preset
-					for( size_t i = 0; i < Q_ARRAY_COUNT( gpuPCPresets ); i++ ) {
-						if( gpuPCPresets[i].vendorId == properties.properties.vendorID && gpuPCPresets[i].modelId == properties.properties.deviceID ) {
-							physicalAdapter->presetLevel = gpuPCPresets[i].preset;
+					for( size_t p = 0; p < Q_ARRAY_COUNT( gpuPCPresets ); p++ ) {
+						if( gpuPCPresets[p].vendorId == properties.properties.vendorID && gpuPCPresets[p].modelId == properties.properties.deviceID ) {
+							physicalAdapter->presetLevel = gpuPCPresets[p].preset;
 							break;
 						}
 					}
@@ -301,12 +253,18 @@ int EnumerateRIAdapters( struct RIPhysicalAdapter_s *adapters, uint32_t *numAdap
 							break;
 					}
 
-					physicalAdapter->vk.isSwapChainSupported = __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_SWAPCHAIN_EXTENSION_NAME ) );
+					physicalAdapter->vk.isSwapChainSupported =
+						extensionProperties && __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_SWAPCHAIN_EXTENSION_NAME ) );
+					physicalAdapter->vk.isVulkan13Supported =
+						( physicalAdapter->vk.apiVersion >= VK_API_VERSION_1_3 &&
+						  features12.timelineSemaphore &&
+						  features12.descriptorBindingPartiallyBound &&
+						  features13.dynamicRendering &&
+						  features13.synchronization2 ) ? 1 : 0;
 
 					physicalAdapter->vk.isPresentIDSupported = presentIdFeatures.presentId > 0;
-					physicalAdapter->vk.isBufferDeviceAddressSupported =
-						physicalAdapter->vk.apiVersion >= VK_API_VERSION_1_2 || __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME ) );
-					physicalAdapter->vk.isAMDDeviceCoherentMemorySupported = coherentMemoryFeatures.deviceCoherentMemory;
+					physicalAdapter->vk.isBufferDeviceAddressSupported = features12.bufferDeviceAddress ? 1 : 0;
+					physicalAdapter->vk.isAMDDeviceCoherentMemorySupported = 0;
 
 					const VkPhysicalDeviceLimits *limits = &properties.properties.limits;
 
@@ -606,35 +564,67 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		{
 			const char **enabledExtensionNames = NULL;
+			VkExtensionProperties *extensionProperties = NULL;
+			VkQueueFamilyProperties *queueFamilyProps = NULL;
+
+			if( physicalAdapter->vk.apiVersion < VK_API_VERSION_1_3 ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: adapter '%s' supports Vulkan %u.%u.%u, but ref_nri requires Vulkan 1.3.0+\n",
+							physicalAdapter->name,
+							VK_API_VERSION_MAJOR( physicalAdapter->vk.apiVersion ),
+							VK_API_VERSION_MINOR( physicalAdapter->vk.apiVersion ),
+							VK_API_VERSION_PATCH( physicalAdapter->vk.apiVersion ) );
+				riResult = RI_INCOMPLETE_DEVICE;
+				goto vk_done;
+			}
 
 			uint32_t extensionNum = 0;
 			vkEnumerateDeviceExtensionProperties( physicalAdapter->vk.physicalDevice, NULL, &extensionNum, NULL );
-			VkExtensionProperties *extensionProperties = malloc( extensionNum * sizeof( VkExtensionProperties ) );
-			vkEnumerateDeviceExtensionProperties( physicalAdapter->vk.physicalDevice, NULL, &extensionNum, extensionProperties );
+			extensionProperties = extensionNum ? malloc( extensionNum * sizeof( VkExtensionProperties ) ) : NULL;
+			if( extensionProperties )
+				vkEnumerateDeviceExtensionProperties( physicalAdapter->vk.physicalDevice, NULL, &extensionNum, extensionProperties );
 
-			for( size_t idx = 0; idx < Q_ARRAY_COUNT( DefaultDeviceExtension ); idx++ ) {
-				if( __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( DefaultDeviceExtension[idx] ) ) ) {
-					Com_Printf( "Enabled Extension: %s", DefaultDeviceExtension[idx] );
-					arrpush( enabledExtensionNames, DefaultDeviceExtension[idx] );
+			if( !extensionProperties || !__VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_SWAPCHAIN_EXTENSION_NAME ) ) ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: adapter '%s' lacks required extension %s\n", physicalAdapter->name, VK_KHR_SWAPCHAIN_EXTENSION_NAME );
+				riResult = RI_INCOMPLETE_DEVICE;
+				goto vk_done;
+			}
+			Com_Printf( "Enabled Extension: %s\n", VK_KHR_SWAPCHAIN_EXTENSION_NAME );
+			arrpush( enabledExtensionNames, VK_KHR_SWAPCHAIN_EXTENSION_NAME );
+
+			for( size_t idx = 0; idx < Q_ARRAY_COUNT( OptionalDeviceExtensions ); idx++ ) {
+				if( __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( OptionalDeviceExtensions[idx] ) ) ) {
+					Com_Printf( "Enabled Extension: %s\n", OptionalDeviceExtensions[idx] );
+					arrpush( enabledExtensionNames, OptionalDeviceExtensions[idx] );
+					if( strcmp( OptionalDeviceExtensions[idx], VK_EXT_MEMORY_BUDGET_EXTENSION_NAME ) == 0 ) {
+						device->vk.memoryBudget = 1;
+					}
 				}
 			}
 
-			if( init->enableAccelStructures && __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME ) ) &&
-				__VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME ) ) ) {
-				arrpush( enabledExtensionNames, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME );
-				arrpush( enabledExtensionNames, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME );
-				if( __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_RAY_QUERY_EXTENSION_NAME ) ) )
-					arrpush( enabledExtensionNames, VK_KHR_RAY_QUERY_EXTENSION_NAME );
-			}
+			const bool hasAccelExts =
+				init->enableAccelStructures &&
+				__VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME ) ) &&
+				__VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME ) );
+			const bool hasRayQueryExt =
+				hasAccelExts && __VK_SupportExtension( extensionProperties, extensionNum, qCToStrRef( VK_KHR_RAY_QUERY_EXTENSION_NAME ) );
 
 			for( size_t i = 0; i < extensionNum; i++ ) {
-				Com_Printf( "VK Extension %s - %lu", extensionProperties[i].extensionName, extensionProperties[i].specVersion );
+				Com_DPrintf( "VK Extension %s - %u\n", extensionProperties[i].extensionName, (unsigned)extensionProperties[i].specVersion );
 			}
 
 			uint32_t familyNum = 0;
 			vkGetPhysicalDeviceQueueFamilyProperties( init->physicalAdapter->vk.physicalDevice, &familyNum, NULL );
+			if( familyNum == 0 ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: adapter '%s' exposes no queue families\n", physicalAdapter->name );
+				riResult = RI_INCOMPLETE_DEVICE;
+				goto vk_done;
+			}
 
-			VkQueueFamilyProperties *queueFamilyProps = malloc( ( familyNum * sizeof( VkQueueFamilyProperties ) ) );
+			queueFamilyProps = malloc( familyNum * sizeof( VkQueueFamilyProperties ) );
+			if( !queueFamilyProps ) {
+				riResult = RI_FAIL;
+				goto vk_done;
+			}
 			vkGetPhysicalDeviceQueueFamilyProperties( init->physicalAdapter->vk.physicalDevice, &familyNum, queueFamilyProps );
 
 			VkDeviceQueueCreateInfo deviceQueueCreateInfo[8] = { 0 };
@@ -665,9 +655,9 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 						queueFeatures[numFeatures++] = qCToStrRef( "VK_QUEUE_VIDEO_ENCODE_BIT_KHR" );
 					if( queueFamilyProps[i].queueFlags & VK_QUEUE_OPTICAL_FLOW_BIT_NV )
 						queueFeatures[numFeatures++] = qCToStrRef( "VK_QUEUE_OPTICAL_FLOW_BIT_NV" );
-					qstrcatprintf( &str, "VK Queue - %lu: ", i );
+					qstrcatprintf( &str, "VK Queue - %lu: ", (unsigned long)i );
 					qstrcatjoin( &str, queueFeatures, numFeatures, qCToStrRef( "," ) );
-					Com_Printf( "%.*s", str.len, str.buf );
+					Com_Printf( "%.*s\n", (int)str.len, str.buf );
 				}
 				qStrFree( &str );
 			}
@@ -681,27 +671,29 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 				{ VK_QUEUE_TRANSFER_BIT, RI_QUEUE_COPY },
 			};
 			for( uint32_t configureIdx = 0; configureIdx < Q_ARRAY_COUNT( configureQueue ); configureIdx++ ) {
-				// bool found = false;
 				const uint32_t requiredBits = configureQueue[configureIdx].requiredBits;
 
 				uint32_t minQueueFlag = UINT32_MAX;
 				uint32_t bestQueueFamilyIdx = 0;
+				bool found = false;
 				for( size_t familyIdx = 0; familyIdx < familyNum; familyIdx++ ) {
-					// for the graphics queue we select the first avaliable
-					if( configureQueue[configureIdx].queueType == RI_QUEUE_GRAPHICS && ( configureQueue[configureIdx].requiredBits & queueFamilyProps[familyIdx].queueFlags ) > 0 ) {
-						bestQueueFamilyIdx = familyIdx;
-						break;
-					}
-					VkDeviceQueueCreateInfo *createInfo = __VK_findQueueCreateInfo( deviceQueueCreateInfo, deviceCreateInfo.queueCreateInfoCount, familyIdx );
 					if( queueFamilyProps[familyIdx].queueCount == 0 ) {
 						continue;
 					}
+					// for the graphics queue we select the first available
+					if( configureQueue[configureIdx].queueType == RI_QUEUE_GRAPHICS && ( requiredBits & queueFamilyProps[familyIdx].queueFlags ) > 0 ) {
+						bestQueueFamilyIdx = (uint32_t)familyIdx;
+						found = true;
+						break;
+					}
+					VkDeviceQueueCreateInfo *createInfo = __VK_findQueueCreateInfo( deviceQueueCreateInfo, deviceCreateInfo.queueCreateInfoCount, (uint32_t)familyIdx );
 
 					const uint32_t matchingQueueFlags = ( queueFamilyProps[familyIdx].queueFlags & requiredBits );
 					// Example: Required flag is VK_QUEUE_TRANSFER_BIT and the queue family has only VK_QUEUE_TRANSFER_BIT set
 					if( matchingQueueFlags && ( ( queueFamilyProps[familyIdx].queueFlags & ~requiredBits ) == 0 ) &&
 						( queueFamilyProps[familyIdx].queueCount - ( createInfo ? createInfo->queueCount : 0 ) ) > 0 ) {
-						bestQueueFamilyIdx = familyIdx;
+						bestQueueFamilyIdx = (uint32_t)familyIdx;
+						found = true;
 						break;
 					}
 
@@ -709,9 +701,13 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 					// Queue family 2 has VK_QUEUE_TRANSFER_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_SPARSE_BINDING_BIT
 					// Since 1 has less flags, we choose queue family 1
 					if( matchingQueueFlags && ( ( queueFamilyProps[familyIdx].queueFlags - matchingQueueFlags ) < minQueueFlag ) ) {
-						bestQueueFamilyIdx = familyIdx;
+						bestQueueFamilyIdx = (uint32_t)familyIdx;
 						minQueueFlag = ( queueFamilyProps[familyIdx].queueFlags - matchingQueueFlags );
+						found = true;
 					}
+				}
+				if( !found ) {
+					continue;
 				}
 
 				VkDeviceQueueCreateInfo *createInfo = __VK_findQueueCreateInfo( deviceQueueCreateInfo, deviceCreateInfo.queueCreateInfoCount, bestQueueFamilyIdx );
@@ -749,80 +745,89 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 				}
 			}
 
-			VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
-
-			VkPhysicalDeviceVulkan11Features features11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
-			R_VK_ADD_STRUCT( &features, &features11 );
-
-			VkPhysicalDeviceVulkan12Features features12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
-			R_VK_ADD_STRUCT( &features, &features12 );
-
-			VkPhysicalDeviceVulkan13Features features13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
-			if( g_renderer.vk.apiVersion >= VK_API_VERSION_1_3 && physicalAdapter->vk.apiVersion >= VK_API_VERSION_1_3 ) {
-				R_VK_ADD_STRUCT( &features, &features13 );
+			if( ( device->queues[RI_QUEUE_GRAPHICS].vk.queueFlags & VK_QUEUE_GRAPHICS_BIT ) == 0 ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: adapter '%s' has no graphics queue family\n", physicalAdapter->name );
+				riResult = RI_INCOMPLETE_DEVICE;
+				goto vk_done;
 			}
 
-			// VMA's AMD_DEVICE_COHERENT_MEMORY flag requires the deviceCoherentMemory feature to be enabled,
-			// not just the extension.
-			VkPhysicalDeviceCoherentMemoryFeaturesAMD coherentMemoryFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COHERENT_MEMORY_FEATURES_AMD };
-			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
-				R_VK_ADD_STRUCT( &features, &coherentMemoryFeatures );
+			// Query supported features into separate structs, then opt in explicitly to only the features
+			// ref_nri actually uses. Passing raw vkGetPhysicalDeviceFeatures2 output straight back into
+			// vkCreateDevice enables unsupported/unused combinations (e.g. robustBufferAccess, sparse,
+			// protectedMemory, capture/replay) that strict drivers such as AMD Windows ICD can reject.
+			VkPhysicalDeviceFeatures2 supportedFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			VkPhysicalDeviceVulkan12Features supported12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+			VkPhysicalDeviceVulkan13Features supported13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+			VkPhysicalDeviceAccelerationStructureFeaturesKHR supportedAccel = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+			VkPhysicalDeviceRayQueryFeaturesKHR supportedRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+			R_VK_ADD_STRUCT( &supportedFeatures, &supported12 );
+			R_VK_ADD_STRUCT( &supportedFeatures, &supported13 );
+			if( hasAccelExts ) {
+				R_VK_ADD_STRUCT( &supportedFeatures, &supportedAccel );
+			}
+			if( hasRayQueryExt ) {
+				R_VK_ADD_STRUCT( &supportedFeatures, &supportedRayQuery );
+			}
+			vkGetPhysicalDeviceFeatures2( physicalAdapter->vk.physicalDevice, &supportedFeatures );
+
+			if( !supported12.timelineSemaphore || !supported12.descriptorBindingPartiallyBound || !supported13.dynamicRendering || !supported13.synchronization2 ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: adapter '%s' lacks required Vulkan 1.3 features (timelineSemaphore=%u, descriptorBindingPartiallyBound=%u, dynamicRendering=%u, synchronization2=%u)\n",
+							physicalAdapter->name,
+							(unsigned)supported12.timelineSemaphore,
+							(unsigned)supported12.descriptorBindingPartiallyBound,
+							(unsigned)supported13.dynamicRendering,
+							(unsigned)supported13.synchronization2 );
+				riResult = RI_INCOMPLETE_DEVICE;
+				goto vk_done;
 			}
 
-			VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5Features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
-			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_MAINTENANCE_5_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
-				R_VK_ADD_STRUCT( &features, &maintenance5Features );
-				device->vk.maintenance5Features = true;
-			}
+			VkPhysicalDeviceFeatures2 enabledFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+			enabledFeatures.features.samplerAnisotropy = supportedFeatures.features.samplerAnisotropy;
+			enabledFeatures.features.depthBiasClamp = supportedFeatures.features.depthBiasClamp;
+			enabledFeatures.features.occlusionQueryPrecise = supportedFeatures.features.occlusionQueryPrecise;
 
-			VkPhysicalDevicePresentIdFeaturesKHR presentIdFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR };
-			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_PRESENT_ID_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
-				R_VK_ADD_STRUCT( &features, &presentIdFeatures );
-			}
+			VkPhysicalDeviceVulkan12Features enabled12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+			enabled12.timelineSemaphore = VK_TRUE;
+			enabled12.descriptorIndexing = supported12.descriptorIndexing;
+			enabled12.descriptorBindingPartiallyBound = VK_TRUE;
+			enabled12.hostQueryReset = supported12.hostQueryReset;
 
-			VkPhysicalDevicePresentWaitFeaturesKHR presentWaitFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR };
-			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_PRESENT_WAIT_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
-				R_VK_ADD_STRUCT( &features, &presentWaitFeatures );
-			}
+			VkPhysicalDeviceVulkan13Features enabled13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+			enabled13.dynamicRendering = VK_TRUE;
+			enabled13.synchronization2 = VK_TRUE;
+			enabled13.maintenance4 = supported13.maintenance4;
 
-			VkPhysicalDeviceLineRasterizationFeaturesKHR lineRasterizationFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_KHR };
-			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_LINE_RASTERIZATION_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
-				R_VK_ADD_STRUCT( &features, &lineRasterizationFeatures );
-			}
+			R_VK_ADD_STRUCT( &enabledFeatures, &enabled12 );
+			R_VK_ADD_STRUCT( &enabledFeatures, &enabled13 );
 
-			VkPhysicalDeviceAccelerationStructureFeaturesKHR accelFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
-			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
-				R_VK_ADD_STRUCT( &features, &accelFeatures );
-			}
+			device->vk.occlusionQueryPrecise = enabledFeatures.features.occlusionQueryPrecise;
+			device->vk.hostQueryReset = enabled12.hostQueryReset;
+			device->accelStructures = hasAccelExts && supportedAccel.accelerationStructure && supported12.bufferDeviceAddress;
+			device->rayQuery = device->accelStructures && hasRayQueryExt && supportedRayQuery.rayQuery;
 
-			VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
-			if( __VK_isExtensionNamesSupported( qCToStrRef( VK_KHR_RAY_QUERY_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) ) ) {
-				R_VK_ADD_STRUCT( &features, &rayQueryFeatures );
-			}
-
-			vkGetPhysicalDeviceFeatures2( physicalAdapter->vk.physicalDevice, &features );
-			device->vk.occlusionQueryPrecise = features.features.occlusionQueryPrecise;
-			device->accelStructures = accelFeatures.accelerationStructure && features12.bufferDeviceAddress;
-			device->rayQuery = device->accelStructures && rayQueryFeatures.rayQuery;
+			VkPhysicalDeviceAccelerationStructureFeaturesKHR enabledAccel = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+			VkPhysicalDeviceRayQueryFeaturesKHR enabledRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
 			if( device->accelStructures ) {
+				Com_Printf( "Enabled Extension: %s\n", VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME );
+				arrpush( enabledExtensionNames, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME );
+				Com_Printf( "Enabled Extension: %s\n", VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME );
+				arrpush( enabledExtensionNames, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME );
+				enabled12.bufferDeviceAddress = VK_TRUE;
+				enabledAccel.accelerationStructure = VK_TRUE;
+				R_VK_ADD_STRUCT( &enabledFeatures, &enabledAccel );
+				if( device->rayQuery ) {
+					Com_Printf( "Enabled Extension: %s\n", VK_KHR_RAY_QUERY_EXTENSION_NAME );
+					arrpush( enabledExtensionNames, VK_KHR_RAY_QUERY_EXTENSION_NAME );
+					enabledRayQuery.rayQuery = VK_TRUE;
+					R_VK_ADD_STRUCT( &enabledFeatures, &enabledRayQuery );
+				}
 				VkPhysicalDeviceAccelerationStructurePropertiesKHR accelProps = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
 				VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &accelProps };
 				vkGetPhysicalDeviceProperties2( physicalAdapter->vk.physicalDevice, &properties );
 				device->physicalAdapter.scratchBufferOffsetAlignment = accelProps.minAccelerationStructureScratchOffsetAlignment;
 			}
-			device->physicalAdapter.vk.isAMDDeviceCoherentMemorySupported = coherentMemoryFeatures.deviceCoherentMemory;
-			device->vk.hostQueryReset = features12.hostQueryReset;
 
-			// Timeline semaphores are mandatory on any Vulkan 1.2+ device (and are enabled wholesale via
-			// the feature chain above); the frame timeline + GPU profiler now depend on them. Guard
-			// defensively so an unexpected driver reports cleanly instead of failing later at submit.
-			if( !features12.timelineSemaphore ) {
-				Com_Printf( "VK ERROR: device lacks timelineSemaphore (Vulkan 1.2 feature)\n" );
-				riResult = RI_INCOMPLETE_DEVICE;
-				goto vk_done;
-			}
-
-			deviceCreateInfo.pNext = &features;
+			deviceCreateInfo.pNext = &enabledFeatures;
 			deviceCreateInfo.pQueueCreateInfos = deviceQueueCreateInfo;
 			deviceCreateInfo.enabledExtensionCount = (uint32_t)arrlen( enabledExtensionNames );
 			deviceCreateInfo.ppEnabledExtensionNames = enabledExtensionNames;
@@ -834,6 +839,14 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 			}
 			volkLoadDevice( device->vk.device );
 
+			if( !vkCmdBeginRendering || !vkCmdEndRendering || !vkCmdPipelineBarrier2 || !vkQueueSubmit2 ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: Vulkan 1.3 device entry points unavailable after volkLoadDevice\n" );
+				vkDestroyDevice( device->vk.device, NULL );
+				device->vk.device = VK_NULL_HANDLE;
+				riResult = RI_INCOMPLETE_DEVICE;
+				goto vk_done;
+			}
+
 			// the request size
 			for( size_t q = 0; q < Q_ARRAY_COUNT( device->queues ); q++ ) {
 				// the queue
@@ -844,7 +857,6 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 
 			{
 				VmaVulkanFunctions vulkanFunctions = { 0 };
-				vulkanFunctions.vkGetPhysicalDeviceProperties = vkGetPhysicalDeviceProperties;
 				vulkanFunctions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
 				vulkanFunctions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
 				vulkanFunctions.vkGetPhysicalDeviceProperties = vkGetPhysicalDeviceProperties;
@@ -864,20 +876,14 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 				vulkanFunctions.vkCreateImage = vkCreateImage;
 				vulkanFunctions.vkDestroyImage = vkDestroyImage;
 				vulkanFunctions.vkCmdCopyBuffer = vkCmdCopyBuffer;
-				/// Fetch "vkGetBufferMemoryRequirements2" on Vulkan >= 1.1, fetch "vkGetBufferMemoryRequirements2KHR" when using VK_KHR_dedicated_allocation extension.
-				vulkanFunctions.vkGetBufferMemoryRequirements2KHR = vkGetBufferMemoryRequirements2KHR;
-				/// Fetch "vkGetImageMemoryRequirements2" on Vulkan >= 1.1, fetch "vkGetImageMemoryRequirements2KHR" when using VK_KHR_dedicated_allocation extension.
-				vulkanFunctions.vkGetImageMemoryRequirements2KHR = vkGetImageMemoryRequirements2KHR;
-				/// Fetch "vkBindBufferMemory2" on Vulkan >= 1.1, fetch "vkBindBufferMemory2KHR" when using VK_KHR_bind_memory2 extension.
-				vulkanFunctions.vkBindBufferMemory2KHR = vkBindBufferMemory2KHR;
-				/// Fetch "vkBindImageMemory2" on Vulkan >= 1.1, fetch "vkBindImageMemory2KHR" when using VK_KHR_bind_memory2 extension.
-				vulkanFunctions.vkBindImageMemory2KHR = vkBindImageMemory2KHR;
-				/// Fetch from "vkGetPhysicalDeviceMemoryProperties2" on Vulkan >= 1.1, but you can also fetch it from "vkGetPhysicalDeviceMemoryProperties2KHR" if you enabled extension
-				/// VK_KHR_get_physical_device_properties2.
-				vulkanFunctions.vkGetPhysicalDeviceMemoryProperties2KHR = vkGetPhysicalDeviceMemoryProperties2KHR;
-				/// Fetch from "vkGetDeviceBufferMemoryRequirements" on Vulkan >= 1.3, but you can also fetch it from "vkGetDeviceBufferMemoryRequirementsKHR" if you enabled extension VK_KHR_maintenance4.
+				// Core Vulkan 1.1+ entry points (not legacy *KHR aliases, since those extensions are not enabled)
+				vulkanFunctions.vkGetBufferMemoryRequirements2KHR = vkGetBufferMemoryRequirements2;
+				vulkanFunctions.vkGetImageMemoryRequirements2KHR = vkGetImageMemoryRequirements2;
+				vulkanFunctions.vkBindBufferMemory2KHR = vkBindBufferMemory2;
+				vulkanFunctions.vkBindImageMemory2KHR = vkBindImageMemory2;
+				vulkanFunctions.vkGetPhysicalDeviceMemoryProperties2KHR = vkGetPhysicalDeviceMemoryProperties2;
+				// Core Vulkan 1.3 entry points (optional in VMA)
 				vulkanFunctions.vkGetDeviceBufferMemoryRequirements = vkGetDeviceBufferMemoryRequirements;
-				/// Fetch from "vkGetDeviceImageMemoryRequirements" on Vulkan >= 1.3, but you can also fetch it from "vkGetDeviceImageMemoryRequirementsKHR" if you enabled extension VK_KHR_maintenance4.
 				vulkanFunctions.vkGetDeviceImageMemoryRequirements = vkGetDeviceImageMemoryRequirements;
 
 				VmaAllocatorCreateInfo createInfo = { 0 };
@@ -887,22 +893,18 @@ int InitRIDevice( struct RIDeviceDesc_s *init, struct RIDevice_s *device )
 				createInfo.pVulkanFunctions = &vulkanFunctions;
 				createInfo.vulkanApiVersion = VK_API_VERSION_1_3;
 
-				if( device->physicalAdapter.vk.isBufferDeviceAddressSupported ) {
+				if( device->accelStructures ) {
 					createInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
 				}
 
-				if( device->physicalAdapter.vk.isAMDDeviceCoherentMemorySupported ) {
-					createInfo.flags |= VMA_ALLOCATOR_CREATE_AMD_DEVICE_COHERENT_MEMORY_BIT;
-				}
-
-				device->vk.memoryBudget =
-					__VK_isExtensionNamesSupported( qCToStrRef( VK_EXT_MEMORY_BUDGET_EXTENSION_NAME ), enabledExtensionNames, arrlen( enabledExtensionNames ) );
 				if( device->vk.memoryBudget ) {
 					createInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 				}
 
 				result = vmaCreateAllocator( &createInfo, &device->vk.vmaAllocator );
 				if( !VK_WrapResult( result ) ) {
+					vkDestroyDevice( device->vk.device, NULL );
+					device->vk.device = VK_NULL_HANDLE;
 					riResult = RI_FAIL;
 					goto vk_done;
 				}
@@ -954,7 +956,26 @@ int InitRIRenderer( const struct RIBackendInit_s *init )
 #if ( DEVICE_IMPL_VULKAN )
 	if( RIIsTargetSelected( RI_DEVICE_API_VK ) ) {
 		{
-			volkInitialize();
+			if( !VK_WrapResult( volkInitialize() ) ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: failed to load Vulkan runtime (vulkan-1.dll / libvulkan)\n" );
+				memset( &g_renderer, 0, sizeof( g_renderer ) );
+				return RI_FAIL;
+			}
+
+			const uint32_t loaderVersion = volkGetInstanceVersion();
+			Com_Printf( "VK Loader: %u.%u.%u\n",
+						VK_API_VERSION_MAJOR( loaderVersion ),
+						VK_API_VERSION_MINOR( loaderVersion ),
+						VK_API_VERSION_PATCH( loaderVersion ) );
+			if( loaderVersion < VK_API_VERSION_1_1 ) {
+				Com_Printf( S_COLOR_RED "VK ERROR: Vulkan loader version %u.%u.%u is too old (requires Vulkan 1.1+ loader and Vulkan 1.3+ driver)\n",
+							VK_API_VERSION_MAJOR( loaderVersion ),
+							VK_API_VERSION_MINOR( loaderVersion ),
+							VK_API_VERSION_PATCH( loaderVersion ) );
+				volkFinalize();
+				memset( &g_renderer, 0, sizeof( g_renderer ) );
+				return RI_FAIL;
+			}
 
 			VkApplicationInfo appInfo = { 0 };
 			appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -987,51 +1008,55 @@ int InitRIRenderer( const struct RIBackendInit_s *init )
 				assert( 1 <= Q_ARRAY_COUNT( enabledLayerNames ) );
 				uint32_t enumInstanceLayers = 0;
 				vkEnumerateInstanceLayerProperties( &enumInstanceLayers, NULL );
-				layerProperties = malloc( enumInstanceLayers * sizeof( VkLayerProperties ) );
-				vkEnumerateInstanceLayerProperties( &enumInstanceLayers, layerProperties );
-				for( size_t i = 0; i < enumInstanceLayers; i++ ) {
-					bool useLayer = false;
-					useLayer |= ( init->vk.enableValidationLayer && strcmp( layerProperties[i].layerName, "VK_LAYER_KHRONOS_validation" ) == 0 );
-					Com_Printf( "Instance Layer: %s(%d): %s", layerProperties[i].layerName, layerProperties[i].specVersion, useLayer ? "ENABLED" : "DISABLED" );
-					if( useLayer ) {
-						assert( instanceCreateInfo.enabledLayerCount < Q_ARRAY_COUNT( enabledLayerNames ) );
-						enabledLayerNames[instanceCreateInfo.enabledLayerCount++] = layerProperties[i].layerName;
+				layerProperties = enumInstanceLayers ? malloc( enumInstanceLayers * sizeof( VkLayerProperties ) ) : NULL;
+				if( layerProperties ) {
+					vkEnumerateInstanceLayerProperties( &enumInstanceLayers, layerProperties );
+					for( size_t i = 0; i < enumInstanceLayers; i++ ) {
+						bool useLayer = false;
+						useLayer |= ( init->vk.enableValidationLayer && strcmp( layerProperties[i].layerName, "VK_LAYER_KHRONOS_validation" ) == 0 );
+						Com_DPrintf( "Instance Layer: %s(%u): %s\n", layerProperties[i].layerName, (unsigned)layerProperties[i].specVersion, useLayer ? "ENABLED" : "DISABLED" );
+						if( useLayer ) {
+							assert( instanceCreateInfo.enabledLayerCount < Q_ARRAY_COUNT( enabledLayerNames ) );
+							enabledLayerNames[instanceCreateInfo.enabledLayerCount++] = layerProperties[i].layerName;
+						}
 					}
 				}
 			}
 			{
 				uint32_t extensionNum = 0;
 				vkEnumerateInstanceExtensionProperties( NULL, &extensionNum, NULL );
-				extProperties = malloc( extensionNum * sizeof( VkExtensionProperties ) );
-				vkEnumerateInstanceExtensionProperties( NULL, &extensionNum, extProperties );
+				extProperties = extensionNum ? malloc( extensionNum * sizeof( VkExtensionProperties ) ) : NULL;
+				if( extProperties ) {
+					vkEnumerateInstanceExtensionProperties( NULL, &extensionNum, extProperties );
 
-				const bool supportSurfaceExtension = __VK_isExtensionSupported( VK_KHR_SURFACE_EXTENSION_NAME, extProperties, extensionNum );
-				for( size_t i = 0; i < extensionNum; i++ ) {
-					bool useExtension = false;
+					const bool supportSurfaceExtension = __VK_isExtensionSupported( VK_KHR_SURFACE_EXTENSION_NAME, extProperties, extensionNum );
+					for( size_t i = 0; i < extensionNum; i++ ) {
+						bool useExtension = false;
 
-					if( supportSurfaceExtension ) {
+						if( supportSurfaceExtension ) {
 	#ifdef VK_USE_PLATFORM_WIN32_KHR
-						useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_WIN32_SURFACE_EXTENSION_NAME ) == 0 );
+							useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_WIN32_SURFACE_EXTENSION_NAME ) == 0 );
 	#endif
 	#ifdef VK_USE_PLATFORM_METAL_EXT
-						useExtension |= ( strcmp( extProperties[i].extensionName, VK_EXT_METAL_SURFACE_EXTENSION_NAME ) == 0 );
+							useExtension |= ( strcmp( extProperties[i].extensionName, VK_EXT_METAL_SURFACE_EXTENSION_NAME ) == 0 );
 	#endif
 	#ifdef VK_USE_PLATFORM_XLIB_KHR
-						useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_XLIB_SURFACE_EXTENSION_NAME ) == 0 );
+							useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_XLIB_SURFACE_EXTENSION_NAME ) == 0 );
 	#endif
 	#ifdef VK_USE_PLATFORM_WAYLAND_KHR
-						useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME ) == 0 );
+							useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME ) == 0 );
 	#endif
+						}
+						useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_SURFACE_EXTENSION_NAME ) == 0 );
+						useExtension |= ( strcmp( extProperties[i].extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME ) == 0 );
+						useExtension |= ( strcmp( extProperties[i].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME ) == 0 );
+						Com_DPrintf( "Instance Extension: %s(%u): %s\n", extProperties[i].extensionName, (unsigned)extProperties[i].specVersion, useExtension ? "ENABLED" : "DISABLED" );
+						if( useExtension ) {
+							arrpush( enabledExtensionNames, extProperties[i].extensionName );
+						}
 					}
-					useExtension |= ( strcmp( extProperties[i].extensionName, VK_KHR_SURFACE_EXTENSION_NAME ) == 0 );
-					useExtension |= ( strcmp( extProperties[i].extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME ) == 0 );
-					useExtension |= ( strcmp( extProperties[i].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME ) == 0 );
-					Com_Printf( "Instance Extensions: %s(%d): %s", extProperties[i].extensionName, extProperties[i].specVersion, useExtension ? "ENABLED" : "DISABLED" );
-					if( useExtension ) {
-						arrpush( enabledExtensionNames, extProperties[i].extensionName );
-					}
+					debugUtilsSupported = __VK_isExtensionSupported( VK_EXT_DEBUG_UTILS_EXTENSION_NAME, extProperties, extensionNum );
 				}
-				debugUtilsSupported = __VK_isExtensionSupported( VK_EXT_DEBUG_UTILS_EXTENSION_NAME, extProperties, extensionNum );
 			}
 			instanceCreateInfo.ppEnabledExtensionNames = enabledExtensionNames;
 			instanceCreateInfo.enabledExtensionCount = (uint32_t)arrlen( enabledExtensionNames );
@@ -1058,6 +1083,7 @@ int InitRIRenderer( const struct RIBackendInit_s *init )
 			free( extProperties );
 			arrfree( enabledExtensionNames );
 			if( !VK_WrapResult( result ) ) {
+				volkFinalize();
 				memset( &g_renderer, 0, sizeof( g_renderer ) );
 				return RI_FAIL;
 			}

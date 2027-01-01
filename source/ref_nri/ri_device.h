@@ -330,9 +330,11 @@ struct RIPhysicalAdapter_s {
 #if ( DEVICE_IMPL_VULKAN )
 		struct {
 			uint32_t apiVersion;
+			uint32_t driverVersion;
 			VkPhysicalDevice physicalDevice;
 
 			uint32_t isSwapChainSupported : 1; // swapchain Support
+			uint32_t isVulkan13Supported : 1;  // Vulkan 1.3 + required core features (timelineSemaphore, dynamicRendering, synchronization2, descriptorBindingPartiallyBound)
 			uint32_t isBufferDeviceAddressSupported : 1;
 			uint32_t isAMDDeviceCoherentMemorySupported : 1;
 			uint32_t isPresentIDSupported : 1;
