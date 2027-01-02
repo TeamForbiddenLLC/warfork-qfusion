@@ -710,7 +710,7 @@ void CG_deinitPlayer();
 void CG_LoadClientInfo( cg_clientInfo_t *ci, const char *s, int client );
 void CG_UpdateSexedSoundsRegistration( pmodelinfo_t *pmodelinfo );
 void CG_SexedSound( int entnum, int entchannel, const char *name, float fvol, float attn );
-void CG_SexedVSay( int entnum, int vsay, float fvol );
+void CG_SexedVSay( int entnum, int vsay, float fvol, int team );
 struct sfx_s *CG_RegisterSexedSound( int entnum, const char *name );
 
 //
@@ -1029,6 +1029,7 @@ void CG_SC_AutoRecordAction( const char *action );
 void CG_RegisterTeamColor( int team );
 void CG_RegisterForceModels( void );
 void CG_SetSceneTeamColors( void );
+pmodelinfo_t *CG_ForcedPModelForPlayer( int entnum, int team, bool allowLocalForce, struct skinfile_s **skin );
 bool CG_PModelForCentity( centity_t *cent, pmodelinfo_t **pmodelinfo, struct skinfile_s **skin );
 vec_t *CG_TeamColor( int team, vec4_t color );
 uint8_t *CG_TeamColorForEntity( int entNum, byte_vec4_t color );

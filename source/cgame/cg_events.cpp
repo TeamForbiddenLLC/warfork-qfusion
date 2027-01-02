@@ -859,13 +859,15 @@ void CG_ReleaseAnnouncerEvents( void )
 /*
 * CG_StartVoiceTokenEffect
 */
-static void CG_StartVoiceTokenEffect( int entNum, int type, int vsay )
+static void CG_StartVoiceTokenEffect( int entNum, int type, int vsay, int team )
 {
 	centity_t *cent;
 
 	if( !cg_voiceChats->integer || cg_volume_voicechats->value <= 0.0f )
 		return;
 	if( vsay < 0 || vsay >= VSAY_TOTAL )
+		return;
+	if( entNum < 1 || entNum > gs.maxclients || entNum > MAX_CLIENTS )
 		return;
 
 	cent = &cg_entities[entNum];
@@ -889,7 +891,7 @@ static void CG_StartVoiceTokenEffect( int entNum, int type, int vsay )
 	cent->localEffects[LOCALEFFECT_VSAY_HEADICON_TIMEOUT] = cg.time + HEADICON_TIMEOUT;
 
 	// played as it was made by the 1st person player
-	CG_SexedVSay( entNum, vsay, cg_volume_voicechats->value );
+	CG_SexedVSay( entNum, vsay, cg_volume_voicechats->value, team );
 
 }
 
@@ -1703,7 +1705,7 @@ void CG_EntityEvent( entity_state_t *ent, int ev, int parm, bool predicted )
 		break;
 
 	case EV_VSAY:
-		CG_StartVoiceTokenEffect( ent->ownerNum, EV_VSAY, parm );
+		CG_StartVoiceTokenEffect( ent->ownerNum, EV_VSAY, parm, ( ent->svflags & SVF_ONLYTEAM ) ? ent->team : -1 );
 		break;
         
     case EV_DAMAGE:
