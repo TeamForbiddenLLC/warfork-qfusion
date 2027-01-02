@@ -1995,6 +1995,9 @@ void CL_SetClientState( int state )
 		Cvar_FixCheatVars();
 		//SCR_UpdateScreen();
 		break;
+	case CA_HANDSHAKE:
+		IN_ClearState();
+		break;
 	case CA_ACTIVE:
 	case CA_CINEMATIC:
 		cl_connectChain[0] = '\0';
