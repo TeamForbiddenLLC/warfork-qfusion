@@ -640,18 +640,61 @@ void Cvar_WriteVariables( int file )
 }
 
 /*
+* Cvar_HasGlobSyntax
+*/
+static bool Cvar_HasGlobSyntax( const char *s )
+{
+	int openBrackets = 0;
+
+	for( ; *s != '\0'; s++ )
+	{
+		if( *s == '\\' )
+		{
+			if( *++s == '\0' )
+				break;
+			continue;
+		}
+		if( *s == '*' || *s == '?' )
+			return true;
+		if( *s == '[' )
+			openBrackets++;
+		else if( *s == ']' && openBrackets > 0 )
+			return true;
+	}
+	return false;
+}
+
+/*
 * Cvar_List_f
 */
 static void Cvar_List_f( void )
 {
 	struct trie_dump_s *dump = NULL;
 	unsigned int i;
-	char *pattern;
+	char patternBuf[MAX_STRING_CHARS + 4];
+	char *pattern = NULL;
 
-	if( Cmd_Argc() == 1 )
-		pattern = NULL;
-	else
-		pattern = Cmd_Args();
+	if( Cmd_Argc() > 1 )
+	{
+		char *args = ( Cmd_Argc() == 2 ) ? Cmd_Argv( 1 ) : Cmd_Args();
+		if( args[0] != '\0' )
+		{
+			if( Cvar_HasGlobSyntax( args ) )
+			{
+				pattern = args;
+			}
+			else
+			{
+				size_t len = strlen( args );
+				size_t bs = 0;
+
+				while( bs < len && args[len - 1 - bs] == '\\' )
+					bs++;
+				Q_snprintfz( patternBuf, sizeof( patternBuf ), ( bs & 1 ) ? "*%s\\*" : "*%s*", args );
+				pattern = patternBuf;
+			}
+		}
+	}
 
 	assert( cvar_trie );
 	QMutex_Lock( cvar_mutex );
