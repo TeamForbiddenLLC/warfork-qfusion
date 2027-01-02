@@ -909,6 +909,7 @@ bool SV_FilterPacket( char *from );
 #define FILTER_MUTE ( 1 << 1 )
 #define FILTER_SHADOWMUTE ( 1 << 2 )
 bool SV_FilterSteamID( uint64_t id, int filtertype );
+bool SV_FilterSteamIDMuteRemovable( uint64_t id, int maxMinutes );
 void G_AddServerCommands( void );
 void G_RemoveCommands( void );
 void SV_ReadIPList( void );
