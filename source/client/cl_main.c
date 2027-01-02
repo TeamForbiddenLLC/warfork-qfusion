@@ -634,7 +634,6 @@ static void CL_TCPConnect_f( void )
 static void CL_Rcon_f( void )
 {
 	char message[1024];
-	int i;
 	const socket_t *socket;
 	const netadr_t *address;
 
@@ -665,12 +664,7 @@ static void CL_Rcon_f( void )
 	Q_strncatz( message, rcon_client_password->string, sizeof( message ) );
 	Q_strncatz( message, " ", sizeof( message ) );
 
-	for( i = 1; i < Cmd_Argc(); i++ )
-	{
-		Q_strncatz( message, "\"", sizeof( message ) );
-		Q_strncatz( message, Cmd_Argv( i ), sizeof( message ) );
-		Q_strncatz( message, "\" ", sizeof( message ) );
-	}
+	Q_strncatz( message, Cmd_Args(), sizeof( message ) );
 
 	if( cls.state >= CA_CONNECTED )
 	{

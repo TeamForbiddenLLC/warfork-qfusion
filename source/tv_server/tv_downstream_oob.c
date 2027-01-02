@@ -586,7 +586,7 @@ static int Rcon_Validate( void )
 static void TV_Downstream_RemoteCommand( const socket_t *socket, const netadr_t *address )
 {
 	int i;
-	char remaining[1024];
+	char remaining[MAX_STRING_CHARS];
 	flush_params_t extra;
 
 	i = Rcon_Validate();
@@ -606,16 +606,20 @@ static void TV_Downstream_RemoteCommand( const socket_t *socket, const netadr_t 
 	}
 	else
 	{
-		remaining[0] = 0;
+		const char *args = Cmd_Args();
 
-		for( i = 2; i < Cmd_Argc(); i++ )
+		COM_Parse( &args );
+		if( args )
 		{
-			Q_strncatz( remaining, "\"", sizeof( remaining ) );
-			Q_strncatz( remaining, Cmd_Argv( i ), sizeof( remaining ) );
-			Q_strncatz( remaining, "\" ", sizeof( remaining ) );
-		}
+			while( *args && (unsigned char)*args <= ' ' )
+				args++;
 
-		Cmd_ExecuteString( remaining );
+			if( *args )
+			{
+				Q_strncpyz( remaining, args, sizeof( remaining ) );
+				Cmd_ExecuteString( remaining );
+			}
+		}
 	}
 
 	Com_EndRedirect();
