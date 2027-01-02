@@ -83,4 +83,22 @@ int UI_SystemInterface::TranslateString(Rocket::Core::String& translated, const 
 	return 0;
 }
 
+void UI_SystemInterface::GetClipboardText(Rocket::Core::WString &text)
+{
+	text.Clear();
+
+	char *cbd = trap::CL_GetClipboardData( false );
+	if( cbd ) {
+		text = cbd;
+		trap::CL_FreeClipboardData( cbd );
+	}
+}
+
+void UI_SystemInterface::SetClipboardText(const Rocket::Core::WString &text)
+{
+	Rocket::Core::String utf8;
+	text.ToUTF8( utf8 );
+	trap::CL_SetClipboardData( utf8.CString() );
+}
+
 }

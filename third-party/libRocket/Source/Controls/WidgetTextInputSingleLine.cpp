@@ -52,7 +52,7 @@ void WidgetTextInputSingleLine::SetValue(const Core::String& value)
 // Returns true if the given character is permitted in the input field, false if not.
 bool WidgetTextInputSingleLine::IsCharacterValid(Rocket::Core::word character)
 {
-	return character != '\t' && character != '\n' && character != '\r';
+	return character >= 0x20 && character != 0x7f;
 }
 
 // Called when the user pressed enter.

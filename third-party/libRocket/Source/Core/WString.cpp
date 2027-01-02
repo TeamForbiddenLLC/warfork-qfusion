@@ -55,30 +55,33 @@ WString::WString(WStringBase::size_type count, word ucs2_char) : WStringBase(cou
 WString::WString(const char* utf8_string)
 {
 	std::vector< word > ucs2_string;
-	StringUtilities::UTF8toUCS2(utf8_string, ucs2_string);
+	const bool ok = StringUtilities::UTF8toUCS2(utf8_string, ucs2_string);
+	const size_t count = ok ? (ucs2_string.empty() ? 0 : ucs2_string.size() - 1) : ucs2_string.size();
 
-	if (ucs2_string.size() > 1)
-		Assign(&ucs2_string[0], &ucs2_string[ucs2_string.size() - 1]);
+	if (count > 0)
+		Assign(&ucs2_string[0], &ucs2_string[0] + count);
 }
 
 // Constructs a string from a sequence of UTF-8 encoded characters.
 	WString::WString(const char* utf8_string_begin, const char* utf8_string_end)
 {
 	std::vector< word > ucs2_string;
-	StringUtilities::UTF8toUCS2(String(utf8_string_begin, utf8_string_end), ucs2_string);
+	const bool ok = StringUtilities::UTF8toUCS2(String(utf8_string_begin, utf8_string_end), ucs2_string);
+	const size_t count = ok ? (ucs2_string.empty() ? 0 : ucs2_string.size() - 1) : ucs2_string.size();
 
-	if (ucs2_string.size() > 1)
-		Assign(&ucs2_string[0], &ucs2_string[ucs2_string.size() - 1]);
+	if (count > 0)
+		Assign(&ucs2_string[0], &ucs2_string[0] + count);
 }
 
 // Constructs a string from a sequence of UTF-8 encoded characters.
 	WString::WString(const String& utf8_string)
 {
 	std::vector< word > ucs2_string;
-	StringUtilities::UTF8toUCS2(utf8_string, ucs2_string);
+	const bool ok = StringUtilities::UTF8toUCS2(utf8_string, ucs2_string);
+	const size_t count = ok ? (ucs2_string.empty() ? 0 : ucs2_string.size() - 1) : ucs2_string.size();
 
-	if (ucs2_string.size() > 1)
-		Assign(&ucs2_string[0], &ucs2_string[ucs2_string.size() - 1]);
+	if (count > 0)
+		Assign(&ucs2_string[0], &ucs2_string[0] + count);
 }
 
 // Destroys the string.
@@ -122,10 +125,11 @@ WString& WString::operator=(const word* string)
 WString& WString::operator=(const char* string)
 {
 	std::vector< word > ucs2_string;
-	StringUtilities::UTF8toUCS2(string, ucs2_string);
+	const bool ok = StringUtilities::UTF8toUCS2(string, ucs2_string);
+	const size_t count = ok ? (ucs2_string.empty() ? 0 : ucs2_string.size() - 1) : ucs2_string.size();
 
-	if (ucs2_string.size() > 1)
-		Assign(&ucs2_string[0], &ucs2_string[ucs2_string.size() - 1]);
+	if (count > 0)
+		Assign(&ucs2_string[0], &ucs2_string[0] + count);
 	else
 		Clear();
 

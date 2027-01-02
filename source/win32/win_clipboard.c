@@ -1,6 +1,8 @@
 #include "../qcommon/qcommon.h"
 #include <windows.h>
 
+extern HWND cl_hwnd;
+
 /*
 * Sys_GetClipboardData
 */
@@ -19,8 +21,15 @@ char *Sys_GetClipboardData( bool primary )
 			if( ( cliptext = GlobalLock( hClipboardData ) ) != 0 )
 			{
 				utf8size = WideCharToMultiByte( CP_UTF8, 0, cliptext, -1, NULL, 0, NULL, NULL );
-				utf8text = malloc( utf8size );
-				WideCharToMultiByte( CP_UTF8, 0, cliptext, -1, utf8text, utf8size, NULL, NULL );
+				if( utf8size > 0 )
+				{
+					utf8text = malloc( (size_t)utf8size );
+					if( utf8text && WideCharToMultiByte( CP_UTF8, 0, cliptext, -1, utf8text, utf8size, NULL, NULL ) <= 0 )
+					{
+						free( utf8text );
+						utf8text = NULL;
+					}
+				}
 				GlobalUnlock( hClipboardData );
 			}
 		}
@@ -34,44 +43,58 @@ char *Sys_GetClipboardData( bool primary )
 */
 bool Sys_SetClipboardData( const char *data )
 {
-	size_t size;
+	int size;
 	HGLOBAL hglbCopy;
-	UINT uFormat;
-	LPCSTR cliptext = data;
 	LPWSTR lptstrCopy;
+	bool ok = false;
 
-	// open the clipboard, and empty it
-	if( !OpenClipboard( NULL ) ) 
+	if( !data )
 		return false;
 
-	EmptyClipboard();
+	// prepare the global memory object before opening/emptying the clipboard
+	// so allocation or conversion failures never wipe existing clipboard contents
+	size = MultiByteToWideChar( CP_UTF8, 0, data, -1, NULL, 0 );
+	if( size <= 0 )
+		return false;
 
-	size = MultiByteToWideChar( CP_UTF8, 0, cliptext, -1, NULL, 0 );
-
-	// allocate a global memory object for the text
-	hglbCopy = GlobalAlloc( GMEM_MOVEABLE, (size + 1) * sizeof( *lptstrCopy ) ); 
+	// size includes the trailing NUL terminator
+	hglbCopy = GlobalAlloc( GMEM_MOVEABLE, (size_t)size * sizeof( *lptstrCopy ) );
 	if( hglbCopy == NULL )
+		return false;
+
+	lptstrCopy = GlobalLock( hglbCopy );
+	if( lptstrCopy == NULL )
 	{
-		CloseClipboard(); 
-		return false; 
-	} 
+		GlobalFree( hglbCopy );
+		return false;
+	}
 
-	// lock the handle and copy the text to the buffer
-	lptstrCopy = GlobalLock( hglbCopy ); 
+	if( MultiByteToWideChar( CP_UTF8, 0, data, -1, lptstrCopy, size ) <= 0 )
+	{
+		GlobalUnlock( hglbCopy );
+		GlobalFree( hglbCopy );
+		return false;
+	}
 
-	uFormat = CF_UNICODETEXT;
-	MultiByteToWideChar( CP_UTF8, 0, cliptext, -1, lptstrCopy, size );
-	lptstrCopy[size] = 0;
+	lptstrCopy[size - 1] = 0;
+	GlobalUnlock( hglbCopy );
 
-	GlobalUnlock( hglbCopy ); 
+	// open the clipboard with the client window as owner, and empty it
+	if( !OpenClipboard( cl_hwnd ) )
+	{
+		GlobalFree( hglbCopy );
+		return false;
+	}
 
-	// place the handle on the clipboard
-	SetClipboardData( uFormat, hglbCopy );
+	if( EmptyClipboard() && SetClipboardData( CF_UNICODETEXT, hglbCopy ) != NULL )
+		ok = true;
+	else
+		GlobalFree( hglbCopy );
 
 	// close the clipboard
 	CloseClipboard();
 
-	return true;
+	return ok;
 }
 
 /*

@@ -106,6 +106,7 @@ void StringBase< T >::Clear()
 	length = 0;
 	hash = 0;
 	value = (T*)local_buffer;
+	value[0] = 0;
 	buffer_size = LOCAL_BUFFER_SIZE;
 }
 
@@ -222,12 +223,12 @@ StringBase< T > StringBase< T >::Replace(const StringBase< T >& find, const Stri
 template< typename T >
 StringBase< T > StringBase< T >::Substring(size_type start, size_type count) const
 {	
-	// Ensure we're not going of bounds
+	// Ensure we're not going out of bounds
+	if (start >= length)
+		return StringBase< T >();
+
 	if (count > length - start)
 		count = length - start;
-
-	if (start > length)
-		count = 0;
 
 	return StringBase< T >(&value[start], &value[start + count]);
 }

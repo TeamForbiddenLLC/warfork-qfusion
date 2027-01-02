@@ -25,7 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../ref_base/ref_mod.h"
 #include "../qcommon/mod_mem.h"
 
-#define	UI_API_VERSION	    62
+#define	UI_API_VERSION	    63
 
 typedef size_t (*ui_async_stream_read_cb_t)(const void *buf, size_t numb, float percentage, 
 	int status, const char *contentType, void *privatep);
@@ -111,6 +111,7 @@ typedef struct
 	void ( *CL_SetKeyDest )( int key_dest );
 	void ( *CL_ResetServerCount )( void );
 	char *( *CL_GetClipboardData )( bool primary );
+	bool ( *CL_SetClipboardData )( const char *data );
 	void ( *CL_FreeClipboardData )( char *data );
 	bool ( *CL_IsBrowserAvailable )( void );
 	void ( *CL_OpenURLInBrowser )( const char *url );

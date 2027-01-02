@@ -46,6 +46,10 @@ public:
 	/// Sets the value of the password field.
 	/// @param value[in] The new password to set on the field.
 	virtual void SetValue(const Core::String& value);
+
+protected:
+	/// Disallow copying plaintext password values to the clipboard.
+	virtual bool CanCopy() const { return false; }
 };
 
 }
