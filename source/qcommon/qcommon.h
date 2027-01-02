@@ -703,6 +703,7 @@ const char *NET_SocketTypeToString( socket_type_t type );
 const char *NET_SocketToString( const socket_t *socket );
 char	   *NET_AddressToString( const netadr_t *address );
 bool		NET_StringToAddress( const char *s, netadr_t *address );
+size_t		NET_StringToAddresses( const char *s, netadr_t *addresses, size_t max_addresses );
 
 unsigned short	NET_GetAddressPort( const netadr_t *address );
 void			NET_SetAddressPort( netadr_t *address, unsigned short port );
