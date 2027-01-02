@@ -100,8 +100,9 @@ static struct sfx_s *CG_RegisterPmodelSexedSound( pmodelinfo_t *pmodelinfo, cons
 	}
 
 	// find out what's the model name
+	model[0] = '\0';
 	s = pmodelinfo->name;
-	if( s[0] )
+	if( s && s[0] )
 	{
 		p = strchr( s, '/' );
 		if( p )
@@ -201,13 +202,83 @@ void CG_UpdateSexedSoundsRegistration( pmodelinfo_t *pmodelinfo )
 }
 
 /*
+* CG_SexedSoundPModelInfo
+*/
+static pmodelinfo_t *CG_SexedSoundPModelInfo( int entnum, int knownTeam )
+{
+	pmodelinfo_t *pmodelinfo = NULL;
+
+	if( entnum >= 1 && entnum <= gs.maxclients && entnum <= MAX_CLIENTS )
+	{
+		centity_t *cent = &cg_entities[entnum];
+		int modelindex;
+
+		if( cent->serverFrame == cg.frame.serverFrame && cent->current.number == entnum )
+		{
+			CG_PModelForCentity( cent, &pmodelinfo, NULL );
+		}
+		else
+		{
+			// Out of PVS or SVF_NOCLIENT: never trust stale entity modelindex,
+			// but preserve last-known team (or event team for SVF_ONLYTEAM) so
+			// active remote players keep force-models across PVS boundaries.
+			int team = knownTeam >= 0 ? knownTeam : ( cent->current.number == entnum ? cent->current.team : TEAM_SPECTATOR );
+			pmodelinfo = CG_ForcedPModelForPlayer( entnum, team, false, NULL );
+		}
+
+		if( !pmodelinfo )
+		{
+			modelindex = cgs.clientInfo[entnum - 1].modelindex;
+			if( modelindex > 0 && modelindex < MAX_MODELS )
+				pmodelinfo = cgs.pModelsIndex[modelindex];
+		}
+
+		if( !pmodelinfo )
+			pmodelinfo = cgs.basePModelInfo;
+
+		return pmodelinfo;
+	}
+
+	return cg_entPModels[entnum].pmodelinfo;
+}
+
+/*
+* CG_RegisterSexedSoundForTeam
+*/
+static struct sfx_s *CG_RegisterSexedSoundForTeam( int entnum, const char *name, int knownTeam )
+{
+	if( entnum < 0 || entnum >= MAX_EDICTS )
+		return NULL;
+	return CG_RegisterPmodelSexedSound( CG_SexedSoundPModelInfo( entnum, knownTeam ), name );
+}
+
+/*
 * CG_RegisterSexedSound
 */
 struct sfx_s *CG_RegisterSexedSound( int entnum, const char *name )
 {
+	return CG_RegisterSexedSoundForTeam( entnum, name, -1 );
+}
+
+/*
+* CG_SexedSoundForTeam
+*/
+static void CG_SexedSoundForTeam( int entnum, int entchannel, const char *name, float fvol, float attn, int knownTeam )
+{
+	bool fixed;
+
 	if( entnum < 0 || entnum >= MAX_EDICTS )
-		return NULL;
-	return CG_RegisterPmodelSexedSound( cg_entPModels[entnum].pmodelinfo, name );
+		return;
+
+	fixed = entchannel & CHAN_FIXED ? true : false;
+	entchannel &= ~CHAN_FIXED;
+
+	if( fixed )
+		trap_S_StartFixedSound( CG_RegisterSexedSoundForTeam( entnum, name, knownTeam ), cg_entities[entnum].current.origin, entchannel, fvol, attn );
+	else if( ISVIEWERENTITY( entnum ) )
+		trap_S_StartGlobalSound( CG_RegisterSexedSoundForTeam( entnum, name, knownTeam ), entchannel, fvol );
+	else
+		trap_S_StartRelativeSound( CG_RegisterSexedSoundForTeam( entnum, name, knownTeam ), entnum, entchannel, fvol, attn );
 }
 
 /*
@@ -215,24 +286,14 @@ struct sfx_s *CG_RegisterSexedSound( int entnum, const char *name )
 */
 void CG_SexedSound( int entnum, int entchannel, const char *name, float fvol, float attn )
 {
-	bool fixed;
-
-	fixed = entchannel & CHAN_FIXED ? true : false;
-	entchannel &= ~CHAN_FIXED;
-
-	if( fixed )
-		trap_S_StartFixedSound( CG_RegisterSexedSound( entnum, name ), cg_entities[entnum].current.origin, entchannel, fvol, attn );
-	else if( ISVIEWERENTITY( entnum ) )
-		trap_S_StartGlobalSound( CG_RegisterSexedSound( entnum, name ), entchannel, fvol );
-	else
-		trap_S_StartRelativeSound( CG_RegisterSexedSound( entnum, name ), entnum, entchannel, fvol, attn );
+	CG_SexedSoundForTeam( entnum, entchannel, name, fvol, attn, -1 );
 }
 
-void CG_SexedVSay( int entnum, int vsay, float fvol )
+void CG_SexedVSay( int entnum, int vsay, float fvol, int team )
 {
 	if( vsay <= VSAY_GENERIC || vsay >= VSAY_TOTAL)
 		return;
-	CG_SexedSound( entnum, CHAN_AUTO, cg_vsaySexedSounds[vsay], fvol, ATTN_NONE);
+	CG_SexedSoundForTeam( entnum, CHAN_AUTO, cg_vsaySexedSounds[vsay], fvol, ATTN_NONE, team );
 }
 
 static void CG_RPC_cb_requestAvatar( void *self, struct steam_rpc_pkt_s *rec )
@@ -314,6 +375,11 @@ void CG_LoadClientInfo( cg_clientInfo_t *ci, const char *info, int client )
 
 	s = Info_ValueForKey( info, "steam_id" );
 	uint64_t steamid = ( s && s[0] ) ? strtoull( s, NULL, 10 ) : 0;
+	if( client >= 0 && client < MAX_CLIENTS &&
+		( !info[0] || ( ci->steamid && steamid != ci->steamid ) ) )
+	{
+		cg_entities[client + 1].current.team = TEAM_SPECTATOR;
+	}
 	if( steamid != ci->steamid ) {
 		ci->steamid = steamid;
 		ci->avatar = NULL; // the slot may have been recycled, never inherit the previous player's avatar

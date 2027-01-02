@@ -137,60 +137,87 @@ static void CG_CheckUpdateTeamModelRegistration( int team )
 }
 
 /*
-* CG_PModelForCentity
+* CG_ForcedPModelForPlayer
 */
-bool CG_PModelForCentity( centity_t *cent, pmodelinfo_t **pmodelinfo, struct skinfile_s **skin )
+pmodelinfo_t *CG_ForcedPModelForPlayer( int entnum, int team, bool allowLocalForce, struct skinfile_s **skin )
 {
-	int team;
-	centity_t *owner;
-	unsigned int ownerNum;
-	int fallbackModelIndex;
+	if( entnum < 1 || entnum > gs.maxclients || entnum > MAX_CLIENTS )
+		return NULL;
 
-	owner = cent;
-	if( cent->current.type == ET_CORPSE && cent->current.bodyOwner )  // it's a body
-		owner = &cg_entities[cent->current.bodyOwner];
-	ownerNum = owner->current.number;
-
-	team = CG_ForceTeam( owner->current.number, owner->current.team );
+	team = CG_ForceTeam( entnum, team );
 
 	CG_CheckUpdateTeamModelRegistration( team ); // check for cvar changes
 
-	// use the player defined one if not forcings
-	if( pmodelinfo ) {
-		if( cent->current.modelindex )
-			*pmodelinfo = cgs.pModelsIndex[cent->current.modelindex];
-		else
-		{
-			fallbackModelIndex = cgs.clientInfo[ownerNum - 1].modelindex;
-			if( fallbackModelIndex >= 0 && fallbackModelIndex < MAX_MODELS )
-			{
-				*pmodelinfo = cgs.pModelsIndex[fallbackModelIndex];
-			}
-		}
-	}
-	if( skin )
-		*skin = cgs.skinPrecache[cent->current.skinnum];
-
-	if( GS_CanForceModels() && ( ownerNum < ( unsigned )( gs.maxclients + 1 ) ) )
+	if( GS_CanForceModels() &&
+		( ( team == TEAM_ALPHA ) || ( team == TEAM_BETA ) || ( team == TEAM_PLAYERS ) ) )
 	{
-		if( ( ( team == TEAM_ALPHA ) || ( team == TEAM_BETA ) || ( team == TEAM_PLAYERS ) ) &&
-			// Don't force the model for the local player including demos
-			( cgs.tv || !ISVIEWERENTITY( ( signed ) ( ownerNum ) ) ) )
+		bool isLocalPlayer = !allowLocalForce && !cgs.demoPlaying && cgs.playerNum < ( unsigned int )MAX_CLIENTS && ( ( unsigned int )( entnum - 1 ) == cgs.playerNum );
+		// Don't force the model for the local player (including while dead-chasing/coaching) or demo POV
+		if( cgs.tv || ( !ISVIEWERENTITY( entnum ) && !isLocalPlayer ) )
 		{
 			if( cgs.teamModelInfo[team] )
 			{
-				// There is a force model for this team
-				if( pmodelinfo )
-					*pmodelinfo = cgs.teamModelInfo[team];
-
 				if( skin && cgs.teamCustomSkin[team] )
 				{
 					// There is a force skin for this team
 					*skin = cgs.teamCustomSkin[team];
 				}
 
-				return true;
+				return cgs.teamModelInfo[team];
 			}
+		}
+	}
+
+	return NULL;
+}
+
+/*
+* CG_PModelForCentity
+*/
+bool CG_PModelForCentity( centity_t *cent, pmodelinfo_t **pmodelinfo, struct skinfile_s **skin )
+{
+	centity_t *owner;
+	unsigned int ownerNum;
+	int fallbackModelIndex;
+	pmodelinfo_t *forcedModel;
+
+	owner = cent;
+	if( cent->current.type == ET_CORPSE && cent->current.bodyOwner )  // it's a body
+		owner = &cg_entities[cent->current.bodyOwner];
+	ownerNum = owner->current.number;
+
+	// use the player defined one if not forcings
+	if( pmodelinfo ) {
+		*pmodelinfo = NULL;
+		if( cent->current.modelindex > 0 && cent->current.modelindex < MAX_MODELS )
+			*pmodelinfo = cgs.pModelsIndex[cent->current.modelindex];
+		else if( ownerNum >= 1 && ownerNum <= MAX_CLIENTS && ( int )ownerNum <= gs.maxclients )
+		{
+			fallbackModelIndex = cgs.clientInfo[ownerNum - 1].modelindex;
+			if( fallbackModelIndex > 0 && fallbackModelIndex < MAX_MODELS )
+			{
+				*pmodelinfo = cgs.pModelsIndex[fallbackModelIndex];
+			}
+		}
+	}
+	if( skin )
+	{
+		if( cent->current.skinnum >= 0 && cent->current.skinnum < MAX_SKINFILES )
+			*skin = cgs.skinPrecache[cent->current.skinnum];
+		else
+			*skin = NULL;
+	}
+
+	if( ownerNum >= 1 && ownerNum <= MAX_CLIENTS && ( int )ownerNum <= gs.maxclients )
+	{
+		forcedModel = CG_ForcedPModelForPlayer( ( int )ownerNum, owner->current.team, cent->current.type == ET_CORPSE, skin );
+		if( forcedModel )
+		{
+			// There is a force model for this team
+			if( pmodelinfo )
+				*pmodelinfo = forcedModel;
+
+			return true;
 		}
 	}
 
