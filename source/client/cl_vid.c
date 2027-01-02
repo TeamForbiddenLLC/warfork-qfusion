@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../ref_base/ref_mod.h"
 
 #include "client.h"
+#include "cl_avi.h"
 #include "cin.h"
 #include "ftlib.h"
 #include "xpm.h"
@@ -81,6 +82,9 @@ void VID_EnableWinKeys( bool enable );
 */
 void VID_Restart( bool verbose, bool soundRestart )
 {
+	if( cls.demo.avi )
+		CL_StopDemoAviDump();
+
 	vid_ref_modified = true;
 	vid_ref_verbose = verbose;
 	vid_ref_sound_restart = soundRestart;
@@ -398,6 +402,8 @@ static bool VID_LoadRefresh( const char *name )
 	import.BufPipe_ReadCmds = QBufPipe_ReadCmds;
 	import.BufPipe_Wait = QBufPipe_Wait;
 
+	import.AVI_WriteVideoFrame = CL_AviWriteVideoFrame;
+
 	file_size = strlen( LIB_DIRECTORY "/" LIB_PREFIX ) + strlen( name ) + 1 + strlen( ARCH ) + strlen( LIB_SUFFIX ) + 1;
 	file = Mem_TempMalloc( file_size );
 	Q_snprintfz( file, file_size, LIB_DIRECTORY "/" LIB_PREFIX "%s_" ARCH LIB_SUFFIX, name );
@@ -492,6 +498,9 @@ void VID_CheckChanges( void )
 	if( vid_ref_modified ) {
 		bool cgameActive;
 		char num[16];
+
+		if( cls.demo.avi )
+			CL_StopDemoAviDump();
 
 		cgameActive = cls.cgameActive;
 		cls.disable_screen = 1;

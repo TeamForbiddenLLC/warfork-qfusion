@@ -25,6 +25,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "snd_local.h"
 
+LPALCLOOPBACKOPENDEVICESOFT qalcLoopbackOpenDeviceSOFT = NULL;
+LPALCISRENDERFORMATSUPPORTEDSOFT qalcIsRenderFormatSupportedSOFT = NULL;
+LPALCRENDERSAMPLESSOFT qalcRenderSamplesSOFT = NULL;
+
 #ifdef OPENAL_RUNTIME
 
 /*#if USE_SDL_VIDEO
@@ -350,6 +354,8 @@ void QAL_Shutdown( void )
 	qalcGetEnumValue = NULL;
 	qalcGetString = NULL;
 	qalcGetIntegerv = NULL;
+
+	QAL_ShutdownLoopback();
 }
 #else
 bool QAL_Init( const char *libname, bool verbose )
@@ -358,5 +364,42 @@ bool QAL_Init( const char *libname, bool verbose )
 }
 void QAL_Shutdown( void )
 {
+	QAL_ShutdownLoopback();
 }
 #endif
+
+/*
+* QAL_InitLoopback
+*/
+bool QAL_InitLoopback( void )
+{
+#ifdef OPENAL_RUNTIME
+	if( !qalcIsExtensionPresent || !qalcGetProcAddress )
+		return false;
+#endif
+
+	if( qalcIsExtensionPresent( NULL, "ALC_SOFT_loopback" ) != ALC_TRUE )
+		return false;
+
+	qalcLoopbackOpenDeviceSOFT = (LPALCLOOPBACKOPENDEVICESOFT)qalcGetProcAddress( NULL, "alcLoopbackOpenDeviceSOFT" );
+	qalcIsRenderFormatSupportedSOFT = (LPALCISRENDERFORMATSUPPORTEDSOFT)qalcGetProcAddress( NULL, "alcIsRenderFormatSupportedSOFT" );
+	qalcRenderSamplesSOFT = (LPALCRENDERSAMPLESSOFT)qalcGetProcAddress( NULL, "alcRenderSamplesSOFT" );
+
+	if( !qalcLoopbackOpenDeviceSOFT || !qalcIsRenderFormatSupportedSOFT || !qalcRenderSamplesSOFT )
+	{
+		QAL_ShutdownLoopback();
+		return false;
+	}
+
+	return true;
+}
+
+/*
+* QAL_ShutdownLoopback
+*/
+void QAL_ShutdownLoopback( void )
+{
+	qalcLoopbackOpenDeviceSOFT = NULL;
+	qalcIsRenderFormatSupportedSOFT = NULL;
+	qalcRenderSamplesSOFT = NULL;
+}

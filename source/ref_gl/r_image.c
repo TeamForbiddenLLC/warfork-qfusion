@@ -329,6 +329,9 @@ enum
 static uint8_t *r_screenShotBuffer;
 static size_t r_screenShotBufferSize;
 
+static uint8_t *r_aviJpegBuf;
+static size_t r_aviJpegBufSize;
+
 static uint8_t *r_imageBuffers[NUM_QGL_CONTEXTS][NUM_IMAGE_BUFFERS];
 static size_t r_imageBufSize[NUM_QGL_CONTEXTS][NUM_IMAGE_BUFFERS];
 
@@ -2007,7 +2010,7 @@ void R_ScreenShot( const char *filename, int x, int y, int width, int height,
 	imginfo.samples = 3;
 	imginfo.pixels = flipped ? flipped : buffer;
 
-	qglReadPixels( 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer );
+	qglReadPixels( x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer );
 
 	rgb = rgba = buffer;
 	while( ( size_t )( rgb - buffer ) < size ) {
@@ -2024,6 +2027,130 @@ void R_ScreenShot( const char *filename, int x, int y, int width, int height,
 
 		if( WriteScreenShot( filename, &imginfo, r_screenshot_format->integer ) && !silent ) {
 		Com_Printf( "Wrote %s\n", filename );
+	}
+}
+
+typedef struct {
+	size_t used;
+	bool oom;
+} r_aviJpegCtx_t;
+
+static void R_AviJpegWriteFunc( void *context, void *data, int size )
+{
+	r_aviJpegCtx_t *ctx = (r_aviJpegCtx_t *)context;
+	size_t needed;
+
+	if( !ctx || ctx->oom || !data || size <= 0 ) {
+		return;
+	}
+
+	needed = ctx->used + (size_t)size;
+	if( needed > r_aviJpegBufSize ) {
+		size_t newSize = r_aviJpegBufSize ? r_aviJpegBufSize : 262144u;
+		while( newSize < needed ) {
+			if( newSize > ( (size_t)-1 ) / 2u ) {
+				newSize = needed;
+				break;
+			}
+			newSize *= 2u;
+		}
+		if( r_aviJpegBuf == NULL ) {
+			r_aviJpegBuf = R_MallocExt( r_imagesPool, newSize, 0, 0 );
+			if( !r_aviJpegBuf ) {
+				ctx->oom = true;
+				return;
+			}
+		} else {
+			uint8_t *grown = R_Realloc( r_aviJpegBuf, newSize );
+			if( !grown ) {
+				ctx->oom = true;
+				return;
+			}
+			r_aviJpegBuf = grown;
+		}
+		r_aviJpegBufSize = newSize;
+	}
+
+	memcpy( r_aviJpegBuf + ctx->used, data, (size_t)size );
+	ctx->used += (size_t)size;
+}
+
+void R_TakeAviFrame( int x, int y, int width, int height, int codec, int quality )
+{
+	size_t pixel_count, buf_size;
+	uint8_t *buffer;
+
+	if( width <= 0 || height <= 0 || !ri.AVI_WriteVideoFrame || !R_IsRenderingToScreen() ) {
+		return;
+	}
+
+	pixel_count = (size_t)width * (size_t)height;
+	buf_size = pixel_count * 7u;
+	if( buf_size > r_screenShotBufferSize ) {
+		if( r_screenShotBuffer ) {
+			R_Free( r_screenShotBuffer );
+		}
+		r_screenShotBuffer = R_MallocExt( r_imagesPool, buf_size, 0, 1 );
+		r_screenShotBufferSize = buf_size;
+	}
+
+	buffer = r_screenShotBuffer;
+	if( !buffer ) {
+		return;
+	}
+
+	qglPixelStorei( GL_PACK_ALIGNMENT, 1 );
+	qglReadPixels( x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer );
+
+	if( codec == 0 ) {
+		size_t rgb_size = pixel_count * 3u;
+		uint8_t *flipped = buffer + rgb_size;
+		const uint8_t *rgba = buffer;
+		uint8_t *rgb = buffer;
+		size_t i;
+		r_aviJpegCtx_t ctx = { 0, false };
+
+		for( i = 0; i < pixel_count; i++ ) {
+			rgb[0] = rgba[0];
+			rgb[1] = rgba[1];
+			rgb[2] = rgba[2];
+			rgb += 3;
+			rgba += 4;
+		}
+
+		R_FlipTexture( buffer, flipped, width, height, 3, false, true, false );
+
+		if( R_EncodeJpegToFunc( R_AviJpegWriteFunc, &ctx, width, height, 3, flipped, bound( 1, quality, 100 ) )
+			&& !ctx.oom && ctx.used > 0 ) {
+			ri.AVI_WriteVideoFrame( r_aviJpegBuf, ctx.used, width, height );
+		}
+	} else if( codec == 1 ) {
+		size_t rowBytes = (size_t)width * 3u;
+		size_t stride = ( rowBytes + 3u ) & ~(size_t)3u;
+		size_t pad = stride - rowBytes;
+		int row, col;
+
+		for( row = 0; row < height; row++ ) {
+			const uint8_t *src = buffer + (size_t)row * (size_t)width * 4u;
+			uint8_t *dst = buffer + (size_t)row * stride;
+			size_t p;
+
+			for( col = 0; col < width; col++ ) {
+				uint8_t r = src[0];
+				uint8_t g = src[1];
+				uint8_t b = src[2];
+				dst[0] = b;
+				dst[1] = g;
+				dst[2] = r;
+				src += 4;
+				dst += 3;
+			}
+			for( p = 0; p < pad; p++ ) {
+				dst[p] = 0;
+			}
+		}
+
+		ri.AVI_WriteVideoFrame( buffer, stride * (size_t)height, width, height );
 	}
 }
 
@@ -2778,6 +2905,11 @@ void R_ShutdownImages( void )
 		R_Free( r_imagePathBuf );
 	if( r_imagePathBuf2 )
 		R_Free( r_imagePathBuf2 );
+	if( r_aviJpegBuf ) {
+		R_Free( r_aviJpegBuf );
+		r_aviJpegBuf = NULL;
+	}
+	r_aviJpegBufSize = 0;
 
 	ri.Mutex_Destroy( &r_imagesLock );
 

@@ -216,6 +216,7 @@ typedef struct
 	bool pending_avi;
 	bool pause_on_stop;
 	int avi_frame;
+	unsigned int avi_frame_msec;
 
 	char meta_data[SNAP_MAX_DEMO_META_DATA_SIZE];
 	size_t meta_data_realsize;
@@ -363,6 +364,9 @@ extern cvar_t *cl_demoavi_video;
 extern cvar_t *cl_demoavi_audio;
 extern cvar_t *cl_demoavi_fps;
 extern cvar_t *cl_demoavi_scissor;
+extern cvar_t *cl_demoavi_container;
+extern cvar_t *cl_demoavi_codec;
+extern cvar_t *cl_demoavi_quality;
 
 // wsw : debug netcode
 extern cvar_t *cl_debug_serverCmd;
@@ -497,7 +501,8 @@ unsigned int CL_SoundModule_GetPositionedRawSamplesLength( int entnum );
 void CL_SoundModule_StartBackgroundTrack( const char *intro, const char *loop, int mode );
 void CL_SoundModule_StopBackgroundTrack( void );
 void CL_SoundModule_LockBackgroundTrack( bool lock );
-void CL_SoundModule_BeginAviDemo( void );
+bool CL_SoundModule_GetAviAudioFormat( int *sampleRate, int *channels, int *bitsPerSample );
+void CL_SoundModule_BeginAviDemo( bool containerMode, unsigned frameMsec );
 void CL_SoundModule_StopAviDemo( void );
 
 //
@@ -591,6 +596,8 @@ void CL_Record_f( void );
 void CL_PauseDemo_f( void );
 void CL_DemoJump_f( void );
 void CL_BeginDemoAviDump( void );
+void CL_StopDemoAviDump( void );
+void CL_UpdateDemoAviFps( void );
 size_t CL_ReadDemoMetaData( const char *demopath, char *meta_data, size_t meta_data_size );
 char **CL_DemoComplete( const char *partial );
 #define CL_WriteAvi() ( cls.demo.avi && cls.state == CA_ACTIVE && cls.demo.playing && !cls.demo.play_jump )

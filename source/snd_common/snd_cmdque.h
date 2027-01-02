@@ -127,6 +127,7 @@ typedef struct
 	float velocity[3];
 	float axis[9];
 	int avidump;
+	unsigned avimsec;
 } sndCmdSetListener_t;
 
 typedef struct
@@ -212,6 +213,7 @@ typedef struct
 {
 	int id;
 	int begin;
+	int containerMode;
 } sndAviDemo_t;
 
 typedef struct
@@ -270,7 +272,7 @@ void S_IssueSetAttenuationCmd( sndCmdPipe_t *queue, int model,
 	float maxdistance, float refdistance );
 void S_IssueSetEntitySpatializationCmd( sndCmdPipe_t *queue, const smdCmdSpatialization_t *spat );
 void S_IssueSetListenerCmd( sndCmdPipe_t *queue, const vec3_t origin, 
-	const vec3_t velocity, const mat3_t axis, bool avidump );
+	const vec3_t velocity, const mat3_t axis, bool avidump, unsigned avimsec );
 void S_IssueStartLocalSoundCmd( sndCmdPipe_t *queue, int sfx );
 void S_IssueStartFixedSoundCmd( sndCmdPipe_t *queue, int sfx, const vec3_t origin,
 	int channel, float fvol, float attenuation );
@@ -287,7 +289,7 @@ void S_IssueAddLoopSoundCmd( sndCmdPipe_t *queue, int sfx, int entnum,
 void S_IssueAdvanceBackgroundTrackCmd( sndCmdPipe_t *queue, int val );
 void S_IssuePauseBackgroundTrackCmd( sndCmdPipe_t *queue );
 void S_IssueActivateCmd( sndCmdPipe_t *queue, bool active );
-void S_IssueAviDemoCmd( sndCmdPipe_t *queue, bool begin );
+void S_IssueAviDemoCmd( sndCmdPipe_t *queue, bool begin, bool containerMode );
 void S_IssueRawSamplesCmd( sndCmdPipe_t *queue, unsigned int samples, 
 	unsigned int rate, unsigned short width, unsigned short channels, 
 	uint8_t *data, bool music );

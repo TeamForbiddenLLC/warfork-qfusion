@@ -51,6 +51,9 @@ cvar_t *cl_demoavi_video;
 cvar_t *cl_demoavi_audio;
 cvar_t *cl_demoavi_fps;
 cvar_t *cl_demoavi_scissor;
+cvar_t *cl_demoavi_container;
+cvar_t *cl_demoavi_codec;
+cvar_t *cl_demoavi_quality;
 
 cvar_t *cl_discord_errors;
 
@@ -1020,6 +1023,9 @@ void CL_Disconnect( const char *message )
 	else
 		CL_Disconnect_SendCommand(); // send a disconnect message to the server
 
+	if( cls.demo.avi )
+		CL_StopDemoAviDump();
+
 	FS_RemovePurePaks();
 
 	Com_FreePureList( &cls.purelist );
@@ -1075,6 +1081,9 @@ void CL_Disconnect( const char *message )
 	}
 
 done:
+	if( cls.demo.avi )
+		CL_StopDemoAviDump();
+
 	SCR_EndLoadingPlaque(); // get rid of loading plaque
 
 	// in case we disconnect while in download phase
@@ -2344,9 +2353,12 @@ static void CL_InitLocal( void )
 	cl_timedemo =		Cvar_Get( "timedemo", "0", CVAR_CHEAT );
 	cl_demoavi_video =	Cvar_Get( "cl_demoavi_video", "1", CVAR_ARCHIVE );
 	cl_demoavi_audio =	Cvar_Get( "cl_demoavi_audio", "0", CVAR_ARCHIVE );
-	cl_demoavi_fps =	Cvar_Get( "cl_demoavi_fps", "30.3", CVAR_ARCHIVE );
+	cl_demoavi_fps =	Cvar_Get( "cl_demoavi_fps", "62.5", CVAR_ARCHIVE );
 	cl_demoavi_fps->modified = true;
 	cl_demoavi_scissor =	Cvar_Get( "cl_demoavi_scissor", "0", CVAR_ARCHIVE );
+	cl_demoavi_container =	Cvar_Get( "cl_demoavi_container", "1", CVAR_ARCHIVE );
+	cl_demoavi_codec =	Cvar_Get( "cl_demoavi_codec", "mjpeg", CVAR_ARCHIVE );
+	cl_demoavi_quality =	Cvar_Get( "cl_demoavi_quality", "95", CVAR_ARCHIVE );
 
 	cl_discord_errors = Cvar_Get( "cl_discord_errors", "1", CVAR_ARCHIVE );
 
@@ -2863,15 +2875,7 @@ void CL_Frame( int realmsec, int gamemsec )
 		cls.demo.play_ignore_next_frametime = false;
 	}
 
-	if( cl_demoavi_fps->modified )
-	{
-		float newvalue = 1000.0f / (int)( 1000.0f/cl_demoavi_fps->value );
-		if( fabs( newvalue - cl_demoavi_fps->value ) > 0.001 )
-			Com_Printf( "cl_demoavi_fps value has been adjusted to %.4f\n", newvalue );
-
-		Cvar_SetValue( "cl_demoavi_fps", newvalue );
-		cl_demoavi_fps->modified = false;
-	}
+	CL_UpdateDemoAviFps();
 
 	// demoavi
 	if( ( cls.demo.avi || cls.demo.pending_avi ) && cls.state == CA_ACTIVE )
@@ -2885,7 +2889,7 @@ void CL_Frame( int realmsec, int gamemsec )
 		// fixed time for next frame
 		if( cls.demo.avi_video )
 		{
-			gamemsec = ( 1000.0 / (double)cl_demoavi_fps->integer ) * Cvar_Value( "timescale" );
+			gamemsec = (int)( cls.demo.avi_frame_msec * Cvar_Value( "timescale" ) );
 			if( gamemsec < 1 )
 				gamemsec = 1;
 		}
@@ -3274,6 +3278,9 @@ void CL_Shutdown( void )
 {
 	if( !cl_initialized )
 		return;
+
+	if( cls.demo.avi )
+		CL_StopDemoAviDump();
 
 	CL_SoundModule_StopAllSounds( true, true );
 

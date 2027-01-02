@@ -85,6 +85,7 @@ extern cvar_t *s_doppler;
 extern cvar_t *s_sound_velocity;
 
 extern cvar_t *s_globalfocus;
+extern cvar_t *s_openAL_loopback;
 
 extern cvar_t *s_flip;
 
@@ -266,8 +267,10 @@ bool S_ResetStream( snd_stream_t *stream );
 bool S_EoStream( snd_stream_t *stream );
 int S_SeekSteam( snd_stream_t *stream, int ofs, int whence );
 
-void S_BeginAviDemo( void );
+void S_BeginAviDemo( bool containerMode );
 void S_StopAviDemo( void );
+bool S_LoopbackActive( void );
+int S_LoopbackRate( void );
 
 //====================================================================
 
@@ -287,7 +290,8 @@ void SF_PrevBackgroundTrack( void );
 void SF_NextBackgroundTrack( void );
 void SF_PauseBackgroundTrack( void );
 void SF_Activate( bool active );
-void SF_BeginAviDemo( void );
+bool SF_GetAviAudioFormat( int *sampleRate, int *channels, int *bitsPerSample );
+void SF_BeginAviDemo( bool containerMode, unsigned frameMsec );
 void SF_StopAviDemo( void );
 void SF_SetAttenuationModel( int model, float maxdistance, float refdistance );
 void SF_SetEntitySpatialization( int entnum, const vec3_t origin, const vec3_t velocity );

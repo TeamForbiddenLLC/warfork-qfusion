@@ -42,6 +42,8 @@ typedef struct
 
 
 bool WriteScreenShot( const char * filename, r_imginfo_t *info, int type );
+bool R_EncodeJpegToFunc( void (*write_func)( void *context, void *data, int size ), void *context,
+	int width, int height, int samples, const void *pixels, int quality );
 
 void DecompressETC1( const uint8_t *in, int width, int height, uint8_t *out, bool bgr );
 

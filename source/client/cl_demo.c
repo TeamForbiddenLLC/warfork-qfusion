@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // cl_demo.c  -- demo recording
 
 #include "client.h"
+#include "cl_avi.h"
 
 static void CL_PauseDemo( bool paused );
 
@@ -205,36 +206,150 @@ static int demofilehandle;
 static int demofilelen, demofilelentotal;
 
 /*
+* CL_UpdateDemoAviFps
+*/
+void CL_UpdateDemoAviFps( void )
+{
+	float fps, newvalue;
+	int m;
+
+	if( !cl_demoavi_fps || !cl_demoavi_fps->modified )
+		return;
+
+	fps = cl_demoavi_fps->value;
+	if( !( fps >= 1.0f ) )
+		fps = 1.0f;
+	else if( fps > 1000.0f )
+		fps = 1000.0f;
+
+	m = (int)( 1000.0f / fps );
+	m = bound( 1, m, 1000 );
+	newvalue = 1000.0f / (float)m;
+	if( !( fabs( newvalue - cl_demoavi_fps->value ) <= 0.001 ) )
+		Com_Printf( "cl_demoavi_fps value has been adjusted to %.4f\n", newvalue );
+
+	Cvar_SetValue( "cl_demoavi_fps", newvalue );
+	cl_demoavi_fps->modified = false;
+}
+
+/*
 * CL_BeginDemoAviDump
 */
-/*static*/ void CL_BeginDemoAviDump( void )
+void CL_BeginDemoAviDump( void )
 {
+	bool wantVideo, wantAudio, hasAudio, containerMode;
+	aviCodec_t codec;
+	int quality;
+	int sampleRate = 0, channels = 0, bits = 0;
+	unsigned frameMsec;
+	float fps;
+
 	if( cls.demo.avi )
 		return;
 
-	cls.demo.avi_video = (cl_demoavi_video->integer ? true : false);
-	cls.demo.avi_audio = (cl_demoavi_audio->integer ? true : false);
-	cls.demo.avi = (cls.demo.avi_video || cls.demo.avi_audio);
+	CL_UpdateDemoAviFps();
+
+	wantVideo = ( cl_demoavi_video->integer != 0 );
+	wantAudio = ( cl_demoavi_audio->integer != 0 );
+
+	if( !Q_stricmp( cl_demoavi_codec->string, "mjpeg" ) )
+	{
+		codec = AVI_CODEC_MJPEG;
+	}
+	else if( !Q_stricmp( cl_demoavi_codec->string, "raw" ) )
+	{
+		codec = AVI_CODEC_RAW;
+	}
+	else
+	{
+		Com_Printf( "Unknown cl_demoavi_codec \"%s\"; falling back to \"mjpeg\".\n", cl_demoavi_codec->string );
+		codec = AVI_CODEC_MJPEG;
+	}
+
+	quality = bound( 1, cl_demoavi_quality->integer, 100 );
+
+	hasAudio = false;
+	if( wantAudio )
+	{
+		if( CL_SoundModule_GetAviAudioFormat( &sampleRate, &channels, &bits ) )
+		{
+			hasAudio = true;
+		}
+		else
+		{
+			Com_Printf( "OpenAL demoavi audio requires s_openAL_loopback 1 (followed by s_restart)%s.\n",
+				wantVideo ? "; capturing video-only AVI" : "" );
+		}
+	}
+
+	if( !wantVideo && !hasAudio )
+		return;
+
+	containerMode = ( cl_demoavi_container->integer != 0 ) && wantVideo;
+
+	fps = cl_demoavi_fps->value;
+	if( !( fps >= 1.0f ) )
+		fps = 1.0f;
+	else if( fps > 1000.0f )
+		fps = 1000.0f;
+	frameMsec = (unsigned)Q_rint( 1000.0 / (double)fps );
+	if( frameMsec < 1u )
+		frameMsec = 1u;
+	else if( frameMsec > 1000u )
+		frameMsec = 1000u;
+	cls.demo.avi_frame_msec = frameMsec;
+
+	if( containerMode )
+	{
+		int w = 0, h = 0;
+
+		if( cl_demoavi_scissor->integer == 0 )
+		{
+			if( VID_RefreshIsActive() )
+				RF_GetAviDimensions( false, &w, &h );
+			if( w <= 0 || h <= 0 )
+			{
+				w = (int)viddef.width;
+				h = (int)viddef.height;
+			}
+			if( w <= 0 || h <= 0 )
+			{
+				w = 0;
+				h = 0;
+			}
+		}
+
+		if( !CL_AviBegin( cls.demo.name, w, h, frameMsec, true, hasAudio, sampleRate, codec ) )
+		{
+			cls.demo.avi_frame_msec = 0;
+			return;
+		}
+	}
+
+	cls.demo.avi_video = wantVideo;
+	cls.demo.avi_audio = hasAudio;
+	cls.demo.avi = ( wantVideo || hasAudio );
 	cls.demo.avi_frame = 0;
 
-	if( cls.demo.avi_video )
-		RF_BeginAviDemo();
+	if( cls.demo.avi_video && VID_RefreshIsActive() )
+		RF_BeginAviDemo( containerMode ? 1 : 0, (int)codec, quality );
 
 	if( cls.demo.avi_audio )
-		CL_SoundModule_BeginAviDemo();
+		CL_SoundModule_BeginAviDemo( containerMode, frameMsec );
 }
 
 /*
 * CL_StopDemoAviDump
 */
-static void CL_StopDemoAviDump( void )
+void CL_StopDemoAviDump( void )
 {
 	if( !cls.demo.avi )
 		return;
 
 	if( cls.demo.avi_video )
 	{
-		RF_StopAviDemo();
+		if( VID_RefreshIsActive() )
+			RF_StopAviDemo();
 		cls.demo.avi_video = false;
 	}
 
@@ -244,8 +359,11 @@ static void CL_StopDemoAviDump( void )
 		cls.demo.avi_audio = false;
 	}
 
+	CL_AviEnd();
+
 	cls.demo.avi = false;
 	cls.demo.avi_frame = 0;
+	cls.demo.avi_frame_msec = 0;
 }
 
 /*

@@ -607,47 +607,105 @@ void RF_ReplaceRawSubPic( shader_t *shader, int x, int y, int width, int height,
 	R_ReplaceRawSubPic( shader, x, y, width, height, data );
 }
 
-void RF_BeginAviDemo( void )
+static void RF_ComputeAviRect( bool scissor, int *x, int *y, int *w, int *h )
+{
+	int rx, ry, rw, rh;
+
+	RF_AdapterWait( &rrf.adapter );
+
+	if( scissor ) {
+		rx = rsc.refdef.x;
+		ry = glConfig.height - rsc.refdef.height - rsc.refdef.y;
+		rw = rsc.refdef.width;
+		rh = rsc.refdef.height;
+	} else {
+		rx = 0;
+		ry = 0;
+		rw = glConfig.width;
+		rh = glConfig.height;
+	}
+
+	if( rx < 0 ) {
+		rw += rx;
+		rx = 0;
+	}
+	if( ry < 0 ) {
+		rh += ry;
+		ry = 0;
+	}
+
+	if( rx >= glConfig.width || ry >= glConfig.height || rw <= 0 || rh <= 0 ) {
+		*x = *y = *w = *h = 0;
+		return;
+	}
+
+	if( rw > glConfig.width - rx ) {
+		rw = glConfig.width - rx;
+	}
+	if( rh > glConfig.height - ry ) {
+		rh = glConfig.height - ry;
+	}
+
+	if( rw <= 0 || rh <= 0 ) {
+		*x = *y = *w = *h = 0;
+		return;
+	}
+
+	*x = rx;
+	*y = ry;
+	*w = rw;
+	*h = rh;
+}
+
+void RF_GetAviDimensions( bool scissor, int *width, int *height )
+{
+	int x, y, w, h;
+
+	RF_ComputeAviRect( scissor, &x, &y, &w, &h );
+	if( width ) {
+		*width = w;
+	}
+	if( height ) {
+		*height = h;
+	}
+}
+
+void RF_BeginAviDemo( int containerMode, int codec, int quality )
 {
 	RF_AdapterWait( &rrf.adapter );
+	rrf.aviContainerMode = containerMode;
+	rrf.aviCodec = codec;
+	rrf.aviQuality = bound( 1, quality, 100 );
 }
 
 void RF_WriteAviFrame( int frame, bool scissor )
 {
 	int x, y, w, h;
-	const char *writedir, *gamedir;
-	size_t path_size;
-	char *path;
-	char name[32];
-	
+
 	if( !R_IsRenderingToScreen() )
 		return;
 
-	if( scissor )
-	{
-		x = rsc.refdef.x;
-		y = glConfig.height - rsc.refdef.height - rsc.refdef.y;
-		w = rsc.refdef.width;
-		h = rsc.refdef.height;
+	RF_ComputeAviRect( scissor, &x, &y, &w, &h );
+	if( w <= 0 || h <= 0 )
+		return;
+
+	if( rrf.aviContainerMode == 0 ) {
+		const char *writedir, *gamedir;
+		size_t path_size;
+		char *path;
+		char name[32];
+
+		writedir = FS_WriteDirectory();
+		gamedir = FS_GameDirectory();
+		path_size = strlen( writedir ) + 1 + strlen( gamedir ) + strlen( "/avi/" ) + 1;
+		path = alloca( path_size );
+		Q_snprintfz( path, path_size, "%s/%s/avi/", writedir, gamedir );
+		Q_snprintfz( name, sizeof( name ), "%06i", frame );
+
+		rrf.adapter.cmdPipe->AviShot( rrf.adapter.cmdPipe, path, name, x, y, w, h, 0, 0, 0 );
+	} else {
+		rrf.adapter.cmdPipe->AviShot( rrf.adapter.cmdPipe, "", "", x, y, w, h, 1, rrf.aviCodec, rrf.aviQuality );
 	}
-	else
-	{
-		x = 0;
-		y = 0;
-		w = glConfig.width;
-		h = glConfig.height;
-	}
-	
-	writedir = FS_WriteDirectory();
-	gamedir = FS_GameDirectory();
-	path_size = strlen( writedir ) + 1 + strlen( gamedir ) + strlen( "/avi/" ) + 1;
-	path = alloca( path_size );
-	Q_snprintfz( path, path_size, "%s/%s/avi/", writedir, gamedir );
-	Q_snprintfz( name, sizeof( name ), "%06i", frame );
-	
-	RF_AdapterWait( &rrf.adapter );
-	
-	rrf.adapter.cmdPipe->AviShot( rrf.adapter.cmdPipe, path, name, x, y, w, h );
 }
 
 void RF_StopAviDemo( void )

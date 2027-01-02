@@ -1334,10 +1334,64 @@ void RF_ReplaceRawSubPic( shader_t *shader, int x, int y, int width, int height,
 	R_ReplaceRawSubPic( shader, x, y, width, height, data );
 }
 
-void RF_BeginAviDemo( void )
+void RF_BeginAviDemo( int containerMode, int codec, int quality )
 {
-	assert( false );
-	// RF_AdapterWait( &rrf.adapter );
+	(void)codec;
+	(void)quality;
+	if( containerMode != 0 ) {
+		Com_Printf( S_COLOR_YELLOW "RF_BeginAviDemo: AVI container capture is not yet implemented in ref_nri\n" );
+	}
+}
+
+void RF_GetAviDimensions( bool scissor, int *width, int *height )
+{
+	int rx, ry, rw, rh;
+	int maxW = (int)rsh.swapchain.width;
+	int maxH = (int)rsh.swapchain.height;
+
+	if( scissor ) {
+		rx = rsc.refdef.x;
+		ry = maxH - rsc.refdef.height - rsc.refdef.y;
+		rw = rsc.refdef.width;
+		rh = rsc.refdef.height;
+	} else {
+		rx = 0;
+		ry = 0;
+		rw = maxW;
+		rh = maxH;
+	}
+
+	if( rx < 0 ) {
+		rw += rx;
+		rx = 0;
+	}
+	if( ry < 0 ) {
+		rh += ry;
+		ry = 0;
+	}
+
+	if( rx >= maxW || ry >= maxH || rw <= 0 || rh <= 0 ) {
+		rw = 0;
+		rh = 0;
+	} else {
+		if( rw > maxW - rx ) {
+			rw = maxW - rx;
+		}
+		if( rh > maxH - ry ) {
+			rh = maxH - ry;
+		}
+		if( rw <= 0 || rh <= 0 ) {
+			rw = 0;
+			rh = 0;
+		}
+	}
+
+	if( width ) {
+		*width = rw;
+	}
+	if( height ) {
+		*height = rh;
+	}
 }
 
 void RF_WriteAviFrame( int frame, bool scissor )

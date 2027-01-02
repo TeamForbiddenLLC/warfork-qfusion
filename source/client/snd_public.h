@@ -20,7 +20,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 // snd_public.h -- sound dll information visible to engine
 
-#define	SOUND_API_VERSION   39
+#define	SOUND_API_VERSION   40
 
 #define	ATTN_NONE 0
 
@@ -109,6 +109,8 @@ typedef struct
 	int ( *BufPipe_ReadCmds )( qbufPipe_t *queue, unsigned (**cmdHandlers)( const void * ) );
 	void ( *BufPipe_Wait )( qbufPipe_t *queue, int (*read)( qbufPipe_t *, unsigned( ** )(const void *), bool ), 
 		unsigned (**cmdHandlers)( const void * ), unsigned timeout_msec );
+
+	void ( *AVI_WriteAudioData )( const void *data, size_t size );
 } sound_import_t;
 
 //
@@ -157,6 +159,7 @@ typedef struct
 	void ( *LockBackgroundTrack )( bool lock );
 
 	// avi dump
-	void ( *BeginAviDemo )( void );
+	bool ( *GetAviAudioFormat )( int *sampleRate, int *channels, int *bitsPerSample );
+	void ( *BeginAviDemo )( bool containerMode, unsigned frameMsec );
 	void ( *StopAviDemo )( void );
 } sound_export_t;

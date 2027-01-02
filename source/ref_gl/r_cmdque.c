@@ -702,6 +702,7 @@ enum
 	REF_PIPE_CMD_SURFACE_CHANGE,
 	REF_PIPE_CMD_SCREEN_SHOT,
 	REF_PIPE_CMD_ENV_SHOT,
+	REF_PIPE_CMD_AVI_SHOT,
 
 	REF_PIPE_CMD_BEGIN_REGISTRATION,
 	REF_PIPE_CMD_END_REGISTRATION,
@@ -735,6 +736,9 @@ typedef struct
 	bool            media;
 	bool            sky;
 	int             x, y, w, h;
+	int             containerMode;
+	int             codec;
+	int             quality;
 	char			fmtstring[64];
 	char            path[512];
 	char            name[512];
@@ -789,6 +793,7 @@ static unsigned R_HandleShutdownReliableCmd( const void *pcmd );
 static unsigned R_HandleSurfaceChangeReliableCmd( const void *pcmd );
 static unsigned R_HandleScreenShotReliableCmd( const void *pcmd );
 static unsigned R_HandleEnvShotReliableCmd( const void *pcmd );
+static unsigned R_HandleAviShotReliableCmd( const void *pcmd );
 static unsigned R_HandleBeginRegistrationReliableCmd( const void *pcmd );
 static unsigned R_HandleEndRegistrationReliableCmd( const void *pcmd );
 static unsigned R_HandleSetCustomColorReliableCmd( const void *pcmd );
@@ -804,6 +809,7 @@ static refPipeCmdHandler_t refPipeCmdHandlers[NUM_REF_PIPE_CMDS] = {
 	[REF_PIPE_CMD_SURFACE_CHANGE] = R_HandleSurfaceChangeReliableCmd,
 	[REF_PIPE_CMD_SCREEN_SHOT] = R_HandleScreenShotReliableCmd,
 	[REF_PIPE_CMD_ENV_SHOT] = R_HandleEnvShotReliableCmd,
+	[REF_PIPE_CMD_AVI_SHOT] = R_HandleAviShotReliableCmd,
 	[REF_PIPE_CMD_BEGIN_REGISTRATION] = R_HandleBeginRegistrationReliableCmd,
 	[REF_PIPE_CMD_END_REGISTRATION] = R_HandleEndRegistrationReliableCmd,
 	[REF_PIPE_CMD_SET_CUSTOM_COLOR] = R_HandleSetCustomColorReliableCmd,
@@ -865,6 +871,19 @@ static unsigned R_HandleEnvShotReliableCmd(const void *pcmd )
 	const refReliableCmdScreenShot_t *cmd = pcmd;
 
 	R_TakeEnvShot( cmd->path, cmd->name, cmd->pixels, cmd->sky );
+
+	return sizeof( *cmd );
+}
+
+static unsigned R_HandleAviShotReliableCmd(const void *pcmd )
+{
+	const refReliableCmdScreenShot_t *cmd = pcmd;
+
+	if( cmd->containerMode == 0 ) {
+		R_TakeScreenShot( cmd->path, cmd->name, cmd->fmtstring, cmd->x, cmd->y, cmd->w, cmd->h, cmd->silent, cmd->media );
+	} else {
+		R_TakeAviFrame( cmd->x, cmd->y, cmd->w, cmd->h, cmd->codec, cmd->quality );
+	}
 
 	return sizeof( *cmd );
 }
@@ -1010,9 +1029,26 @@ static void RF_IssueEnvShotSkyReliableCmd( ref_cmdpipe_t *cmdpipe, const char *p
 	RF_IssueEnvScreenShotReliableCmd( cmdpipe, REF_PIPE_CMD_ENV_SHOT, path, name, "", 0, 0, glConfig.width, glConfig.height, pixels, false, false, true );
 }
 
-static void RF_IssueAviShotReliableCmd( ref_cmdpipe_t *cmdpipe, const char *path, const char *name, int x, int y, int w, int h )
+static void RF_IssueAviShotReliableCmd( ref_cmdpipe_t *cmdpipe, const char *path, const char *name,
+	int x, int y, int w, int h, int containerMode, int codec, int quality )
 {
-	RF_IssueEnvScreenShotReliableCmd( cmdpipe, REF_PIPE_CMD_SCREEN_SHOT, path, name, "", x, y, w, h, 0, true, false, false );
+	refReliableCmdScreenShot_t cmd = { 0 };
+
+	cmd.id = REF_PIPE_CMD_AVI_SHOT;
+	cmd.x = x;
+	cmd.y = y;
+	cmd.w = w;
+	cmd.h = h;
+	cmd.silent = true;
+	cmd.media = false;
+	cmd.sky = false;
+	cmd.containerMode = containerMode;
+	cmd.codec = codec;
+	cmd.quality = quality;
+	Q_strncpyz( cmd.path, path ? path : "", sizeof( cmd.path ) );
+	Q_strncpyz( cmd.name, name ? name : "", sizeof( cmd.name ) );
+
+	RF_IssueAbstractReliableCmd( cmdpipe, &cmd, sizeof( cmd ) );
 }
 
 static void RF_IssueBeginRegistrationReliableCmd( ref_cmdpipe_t *cmdpipe )
