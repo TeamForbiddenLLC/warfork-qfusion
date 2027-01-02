@@ -44,6 +44,7 @@ static bool s_registering;
 
 // demoavi audio capture state (main thread only)
 static bool s_avi_video;
+static unsigned s_avi_frame_msec;
 static unsigned s_avi_last_update_time;
 
 // batch entity spatializations
@@ -119,6 +120,9 @@ bool SF_Init( void *hwnd, int maxEntities, bool verbose )
 	soundpool = S_MemAllocPool( "OpenAL sound module" );
 	
 	s_num_ent_spats = 0;
+	s_avi_video = false;
+	s_avi_frame_msec = 0;
+	s_avi_last_update_time = 0;
 
 #ifdef OPENAL_RUNTIME
 	if( !QAL_Init( ALDRIVER, verbose ) )
@@ -367,15 +371,34 @@ void SF_PauseBackgroundTrack( void )
 }
 
 /*
+* SF_GetAviAudioFormat
+*/
+bool SF_GetAviAudioFormat( int *sampleRate, int *channels, int *bitsPerSample )
+{
+	if( !S_LoopbackActive() )
+		return false;
+
+	if( sampleRate )
+		*sampleRate = S_LoopbackRate();
+	if( channels )
+		*channels = 2;
+	if( bitsPerSample )
+		*bitsPerSample = 16;
+
+	return true;
+}
+
+/*
 * SF_BeginAviDemo
 */
-void SF_BeginAviDemo( void )
+void SF_BeginAviDemo( bool containerMode, unsigned frameMsec )
 {
 	// latched together with cls.demo.avi_video in CL_BeginDemoAviDump
 	s_avi_video = trap_Cvar_Value( "cl_demoavi_video" ) != 0.0f;
+	s_avi_frame_msec = frameMsec > 0 ? frameMsec : 1u;
 	s_avi_last_update_time = trap_Milliseconds();
 
-	S_IssueAviDemoCmd( s_cmdPipe, true );
+	S_IssueAviDemoCmd( s_cmdPipe, true, containerMode );
 }
 
 /*
@@ -383,8 +406,9 @@ void SF_BeginAviDemo( void )
 */
 void SF_StopAviDemo( void )
 {
-	S_IssueAviDemoCmd( s_cmdPipe, false );
+	S_IssueAviDemoCmd( s_cmdPipe, false, false );
 	S_FinishSoundCmdPipe( s_cmdPipe );
+	s_avi_frame_msec = 0;
 }
 
 /*
@@ -486,13 +510,9 @@ static unsigned SF_AviFrameMsec( void )
 	unsigned msec;
 
 	if( s_avi_video ) {
-		// same fixed step as CL_Frame, but without timescale: the WAV follows
-		// output (video) time so slow motion stays in sync at natural pitch
-		int fps = (int)trap_Cvar_Value( "cl_demoavi_fps" );
-		msec = fps > 0 ? (unsigned)( 1000.0 / (double)fps ) : 1000;
-		if( msec < 1 ) {
-			msec = 1;
-		}
+		// same fixed step as CL_Frame, latched at capture start so mid-capture
+		// cl_demoavi_fps edits cannot desync audio and video
+		msec = s_avi_frame_msec > 0 ? s_avi_frame_msec : 1u;
 	} else {
 		// audio-only capture: CL_Frame runs on wall-clock time
 		msec = now - s_avi_last_update_time;

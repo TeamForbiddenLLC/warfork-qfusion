@@ -330,11 +330,12 @@ void S_IssueActivateCmd( sndCmdPipe_t *queue, bool active )
 /*
 * S_IssueAviDemoCmd
 */
-void S_IssueAviDemoCmd( sndCmdPipe_t *queue, bool begin )
+void S_IssueAviDemoCmd( sndCmdPipe_t *queue, bool begin, bool containerMode )
 {
 	sndAviDemo_t cmd;
 	cmd.id = SND_CMD_AVI_DEMO;
 	cmd.begin = begin ? 1 : 0;
+	cmd.containerMode = containerMode ? 1 : 0;
 	S_EnqueueCmd( queue, &cmd, sizeof( cmd ) );
 }
 

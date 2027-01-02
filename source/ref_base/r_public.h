@@ -29,7 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "ref_mod.h"
 
 
-#define REF_API_VERSION 22
+#define REF_API_VERSION 23
 
 struct mempool_s;
 struct cinematics_s;
@@ -108,6 +108,8 @@ typedef struct
 	int ( *BufPipe_ReadCmds )( qbufPipe_t *queue, unsigned (**cmdHandlers)( const void * ) );
 	void ( *BufPipe_Wait )( qbufPipe_t *queue, int (*read)( qbufPipe_t *, unsigned( ** )(const void *), bool ), 
 	unsigned (**cmdHandlers)( const void * ), unsigned timeout_msec );
+
+	void ( *AVI_WriteVideoFrame )( const uint8_t *data, size_t size, int width, int height );
 
 	const struct cmd_import_s* cmdImport; 
 	const struct fs_import_s* fsImport;

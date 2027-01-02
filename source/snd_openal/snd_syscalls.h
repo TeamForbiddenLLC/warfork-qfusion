@@ -276,3 +276,9 @@ static inline void trap_BufPipe_Wait( qbufPipe_t *queue, int (*read)( qbufPipe_t
 {
 	SOUND_IMPORT.BufPipe_Wait( queue, read, cmdHandlers, timeout_msec );
 }
+
+static inline void trap_AVI_WriteAudioData( const void *data, size_t size )
+{
+	if( SOUND_IMPORT.AVI_WriteAudioData )
+		SOUND_IMPORT.AVI_WriteAudioData( data, size );
+}

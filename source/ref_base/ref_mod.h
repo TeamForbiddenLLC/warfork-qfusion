@@ -47,9 +47,10 @@ DECLARE_TYPEDEF_METHOD( bool, RF_RenderingEnabled, void );
 DECLARE_TYPEDEF_METHOD( const char *, RF_GetSpeedsMessage, char *out, size_t size );
 DECLARE_TYPEDEF_METHOD( int, RF_GetAverageFramerate, void );
 DECLARE_TYPEDEF_METHOD( void, RF_ReplaceRawSubPic, shader_t *shader, int x, int y, int width, int height, uint8_t *data );
-DECLARE_TYPEDEF_METHOD( void, RF_BeginAviDemo, void );
+DECLARE_TYPEDEF_METHOD( void, RF_BeginAviDemo, int containerMode, int codec, int quality );
 DECLARE_TYPEDEF_METHOD( void, RF_WriteAviFrame, int frame, bool scissor );
 DECLARE_TYPEDEF_METHOD( void, RF_StopAviDemo, void );
+DECLARE_TYPEDEF_METHOD( void, RF_GetAviDimensions, bool scissor, int *width, int *height );
 DECLARE_TYPEDEF_METHOD( void, RF_TransformVectorToScreen, const refdef_t *rd, const vec3_t in, vec2_t out );
 DECLARE_TYPEDEF_METHOD( bool, RF_LerpTag, orientation_t *orient, const model_t *mod, int oldframe, int frame, float lerpfrac, const char *name );
 DECLARE_TYPEDEF_METHOD( void, RF_LightForOrigin, const vec3_t origin, vec3_t dir, vec4_t ambient, vec4_t diffuse, float radius );
@@ -121,6 +122,7 @@ struct ref_import_s {
 	RF_BeginAviDemoFn RF_BeginAviDemo;
 	RF_WriteAviFrameFn RF_WriteAviFrame;
 	RF_StopAviDemoFn RF_StopAviDemo;
+	RF_GetAviDimensionsFn RF_GetAviDimensions;
 	RF_TransformVectorToScreenFn RF_TransformVectorToScreen;
 	RF_LerpTagFn RF_LerpTag;
 	RF_LightForOriginFn RF_LightForOrigin;
@@ -179,6 +181,7 @@ struct ref_import_s {
   RF_BeginAviDemo, \
   RF_WriteAviFrame, \
   RF_StopAviDemo, \
+  RF_GetAviDimensions, \
   RF_TransformVectorToScreen, \
   RF_LerpTag, \
   RF_LightForOrigin, \
@@ -240,9 +243,10 @@ bool RF_RenderingEnabled( void ){ return ref_import.RF_RenderingEnabled(); }
 const char *RF_GetSpeedsMessage( char *out, size_t size) { return ref_import.RF_GetSpeedsMessage(out, size); }
 int RF_GetAverageFramerate( void ) { return ref_import.RF_GetAverageFramerate(); }
 void RF_ReplaceRawSubPic( shader_t *shader, int x, int y, int width, int height, uint8_t *data ) { ref_import.RF_ReplaceRawSubPic(shader, x,y,width, height, data);}
-void RF_BeginAviDemo( void ){ ref_import.RF_BeginAviDemo();}
+void RF_BeginAviDemo( int containerMode, int codec, int quality ) { ref_import.RF_BeginAviDemo( containerMode, codec, quality ); }
 void RF_WriteAviFrame( int frame, bool scissor ) { ref_import.RF_WriteAviFrame(frame, scissor); }
-void RF_StopAviDemo( void ) { ref_import.RF_StopAviDemo(); } 
+void RF_StopAviDemo( void ) { ref_import.RF_StopAviDemo(); }
+void RF_GetAviDimensions( bool scissor, int *width, int *height ) { ref_import.RF_GetAviDimensions( scissor, width, height ); }
 void RF_TransformVectorToScreen( const refdef_t *rd, const vec3_t in, vec2_t out ) { ref_import.RF_TransformVectorToScreen(rd, in, out); }
 bool RF_LerpTag( orientation_t *orient, const model_t *mod, int oldframe, int frame, float lerpfrac, const char *name) { return ref_import.RF_LerpTag(orient, mod, oldframe, frame, lerpfrac, name); }
 void RF_LightForOrigin( const vec3_t origin, vec3_t dir, vec4_t ambient, vec4_t diffuse, float radius) { ref_import.RF_LightForOrigin(origin, dir, ambient, diffuse, radius); }

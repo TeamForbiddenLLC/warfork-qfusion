@@ -55,6 +55,10 @@ typedef struct
 	int 			scissor[4];
 	float			cameraSeparation;
 	byte_vec4_t		customColors[NUM_CUSTOMCOLORS];
+
+	int				aviContainerMode;
+	int				aviCodec;
+	int				aviQuality;
 } ref_frontend_t;
 
 #endif // R_FRONTEND_H

@@ -213,6 +213,7 @@ typedef struct
 {
 	int id;
 	int begin;
+	int containerMode;
 } sndAviDemo_t;
 
 typedef struct
@@ -288,7 +289,7 @@ void S_IssueAddLoopSoundCmd( sndCmdPipe_t *queue, int sfx, int entnum,
 void S_IssueAdvanceBackgroundTrackCmd( sndCmdPipe_t *queue, int val );
 void S_IssuePauseBackgroundTrackCmd( sndCmdPipe_t *queue );
 void S_IssueActivateCmd( sndCmdPipe_t *queue, bool active );
-void S_IssueAviDemoCmd( sndCmdPipe_t *queue, bool begin );
+void S_IssueAviDemoCmd( sndCmdPipe_t *queue, bool begin, bool containerMode );
 void S_IssueRawSamplesCmd( sndCmdPipe_t *queue, unsigned int samples, 
 	unsigned int rate, unsigned short width, unsigned short channels, 
 	uint8_t *data, bool music );

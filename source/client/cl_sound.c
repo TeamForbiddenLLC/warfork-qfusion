@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 */
 #include "client.h"
+#include "cl_avi.h"
 
 static sound_export_t *se;
 static mempool_t *cl_soundmodulepool;
@@ -285,6 +286,8 @@ void CL_SoundModule_Init( bool verbose )
 	import.BufPipe_ReadCmds = QBufPipe_ReadCmds;
 	import.BufPipe_Wait = QBufPipe_Wait;
 
+	import.AVI_WriteAudioData = CL_AviWriteAudioData;
+
 	if( !CL_SoundModule_Load( sound_modules[s_module->integer-1], &import, verbose ) )
 	{
 		if( s_module->integer == s_module_fallback->integer ||
@@ -318,6 +321,10 @@ void CL_SoundModule_Shutdown( bool verbose )
 {
 	if( !s_loaded ) {
 		return;
+	}
+
+	if( cls.demo.avi ) {
+		CL_StopDemoAviDump();
 	}
 
 	s_loaded = false;
@@ -582,12 +589,20 @@ void CL_SoundModule_LockBackgroundTrack( bool lock )
 }
 
 /*
+* CL_SoundModule_GetAviAudioFormat
+*/
+bool CL_SoundModule_GetAviAudioFormat( int *sampleRate, int *channels, int *bitsPerSample )
+{
+	return ( se && se->GetAviAudioFormat ) ? se->GetAviAudioFormat( sampleRate, channels, bitsPerSample ) : false;
+}
+
+/*
 * CL_SoundModule_BeginAviDemo
 */
-void CL_SoundModule_BeginAviDemo( void )
+void CL_SoundModule_BeginAviDemo( bool containerMode, unsigned frameMsec )
 {
 	if( se )
-		se->BeginAviDemo();
+		se->BeginAviDemo( containerMode, frameMsec );
 }
 
 /*

@@ -49,6 +49,12 @@ bool WriteScreenShot( const char *filename, r_imginfo_t *img, int type )
 	}
 }
 
+bool R_EncodeJpegToFunc( void (*write_func)( void *context, void *data, int size ), void *context,
+	int width, int height, int samples, const void *pixels, int quality )
+{
+	return stbi_write_jpg_to_func( write_func, context, width, height, samples, pixels, quality ) != 0;
+}
+
 /*
 =========================================================
 

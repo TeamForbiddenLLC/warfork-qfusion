@@ -38,9 +38,12 @@ static bool snd_shutdown_bug = false;
 static bool s_loopback_active = false;
 static int s_loopback_rate = 48000;
 static bool s_avi_active = false;
+static bool s_avi_container = false;
 static int s_avi_file = 0;
 static uint32_t s_avi_bytes_written = 0;
 static double s_avi_sample_remainder = 0.0;
+static int16_t *s_avi_pcm_buf = NULL;
+static size_t s_avi_pcm_buf_bytes = 0;
 
 /*
 * S_LoopbackActive
@@ -48,6 +51,14 @@ static double s_avi_sample_remainder = 0.0;
 bool S_LoopbackActive( void )
 {
 	return s_loopback_active;
+}
+
+/*
+* S_LoopbackRate
+*/
+int S_LoopbackRate( void )
+{
+	return s_loopback_rate;
 }
 
 /*
@@ -157,9 +168,11 @@ static void S_AviWriteWavHeader( int file, uint32_t sampleRate, uint32_t dataByt
 static void S_AviRenderFrame( unsigned frameMsec )
 {
 	int samplesToRender;
-	int16_t pcmBuf[1024 * 2];
 
-	if( !s_avi_active || !s_loopback_active || !alDevice || !qalcRenderSamplesSOFT || !s_avi_file )
+	if( !s_avi_active || !s_loopback_active || !alDevice || !qalcRenderSamplesSOFT )
+		return;
+
+	if( !s_avi_container && !s_avi_file )
 		return;
 
 	// accumulate fractional samples so any rate / frame duration stays drift-free
@@ -167,24 +180,62 @@ static void S_AviRenderFrame( unsigned frameMsec )
 	samplesToRender = (int)floor( s_avi_sample_remainder );
 	s_avi_sample_remainder -= (double)samplesToRender;
 
-	while( samplesToRender > 0 )
+	if( s_avi_container )
 	{
-		int chunk = samplesToRender > 1024 ? 1024 : samplesToRender;
-		uint32_t bytes = (uint32_t)( chunk * 2 * sizeof( int16_t ) );
+		size_t totalBytes;
+		int rendered = 0;
 
-		qalcRenderSamplesSOFT( alDevice, pcmBuf, chunk );
-
-		if( s_avi_bytes_written > 0xFFFFFFFFu - 36u - bytes )
-		{
-			Com_Printf( "OpenAL demoavi WAV reached 4 GiB RIFF limit; finalizing avi/avi.wav.\n" );
-			S_StopAviDemo();
+		if( samplesToRender <= 0 )
 			return;
+
+		totalBytes = (size_t)samplesToRender * 2 * sizeof( int16_t );
+		if( totalBytes > s_avi_pcm_buf_bytes )
+		{
+			if( s_avi_pcm_buf )
+				S_Free( s_avi_pcm_buf );
+			s_avi_pcm_buf = S_Malloc( totalBytes );
+			if( !s_avi_pcm_buf )
+			{
+				s_avi_pcm_buf_bytes = 0;
+				return;
+			}
+			s_avi_pcm_buf_bytes = totalBytes;
 		}
 
-		trap_FS_Write( pcmBuf, bytes, s_avi_file );
-		s_avi_bytes_written += bytes;
+		while( rendered < samplesToRender )
+		{
+			int chunk = samplesToRender - rendered;
+			if( chunk > 1024 )
+				chunk = 1024;
+			qalcRenderSamplesSOFT( alDevice, s_avi_pcm_buf + (size_t)rendered * 2, chunk );
+			rendered += chunk;
+		}
 
-		samplesToRender -= chunk;
+		trap_AVI_WriteAudioData( s_avi_pcm_buf, totalBytes );
+	}
+	else
+	{
+		int16_t pcmBuf[1024 * 2];
+
+		while( samplesToRender > 0 )
+		{
+			int chunk = samplesToRender > 1024 ? 1024 : samplesToRender;
+			uint32_t bytes = (uint32_t)( chunk * 2 * sizeof( int16_t ) );
+
+			qalcRenderSamplesSOFT( alDevice, pcmBuf, chunk );
+
+			if( s_avi_bytes_written > 0xFFFFFFFFu - 36u - bytes )
+			{
+				Com_Printf( "OpenAL demoavi WAV reached 4 GiB RIFF limit; finalizing avi/avi.wav.\n" );
+				S_StopAviDemo();
+				return;
+			}
+
+			trap_FS_Write( pcmBuf, bytes, s_avi_file );
+			s_avi_bytes_written += bytes;
+
+			samplesToRender -= chunk;
+		}
 	}
 }
 
@@ -304,9 +355,12 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 	s_loopback_active = false;
 	s_loopback_rate = 48000;
 	s_avi_active = false;
+	s_avi_container = false;
 	s_avi_file = 0;
 	s_avi_bytes_written = 0;
 	s_avi_sample_remainder = 0.0;
+	s_avi_pcm_buf = NULL;
+	s_avi_pcm_buf_bytes = 0;
 
 	if( s_openAL_loopback && s_openAL_loopback->integer && S_InitLoopbackDevice() )
 		goto context_created;
@@ -442,6 +496,13 @@ static void S_Shutdown( bool verbose )
 {
 	// never leave a headerless WAV behind on quit / s_restart
 	S_StopAviDemo();
+
+	if( s_avi_pcm_buf )
+	{
+		S_Free( s_avi_pcm_buf );
+		s_avi_pcm_buf = NULL;
+		s_avi_pcm_buf_bytes = 0;
+	}
 
 	S_StopStreams();
 	S_LockBackgroundTrack( false );
@@ -589,7 +650,7 @@ void S_Activate( bool activate )
 /*
 * S_BeginAviDemo
 */
-void S_BeginAviDemo( void )
+void S_BeginAviDemo( bool containerMode )
 {
 	if( s_avi_active )
 		return;
@@ -600,16 +661,24 @@ void S_BeginAviDemo( void )
 		return;
 	}
 
-	if( trap_FS_FOpenFile( "avi/avi.wav", &s_avi_file, FS_WRITE ) == -1 || !s_avi_file )
-	{
-		Com_Printf( "S_BeginAviDemo: failed to open avi/avi.wav for writing\n" );
-		s_avi_file = 0;
-		return;
-	}
-
+	s_avi_container = containerMode;
 	s_avi_bytes_written = 0;
 	s_avi_sample_remainder = 0.0;
-	S_AviWriteWavHeader( s_avi_file, (uint32_t)s_loopback_rate, 0 );
+	s_avi_file = 0;
+
+	if( !containerMode )
+	{
+		if( trap_FS_FOpenFile( "avi/avi.wav", &s_avi_file, FS_WRITE ) == -1 || !s_avi_file )
+		{
+			Com_Printf( "S_BeginAviDemo: failed to open avi/avi.wav for writing\n" );
+			s_avi_file = 0;
+			s_avi_container = false;
+			return;
+		}
+
+		S_AviWriteWavHeader( s_avi_file, (uint32_t)s_loopback_rate, 0 );
+	}
+
 	s_avi_active = true;
 }
 
@@ -621,7 +690,7 @@ void S_StopAviDemo( void )
 	if( !s_avi_active )
 		return;
 
-	if( s_avi_file )
+	if( !s_avi_container && s_avi_file )
 	{
 		// rewrite the header with the final RIFF / data chunk sizes
 		trap_FS_Flush( s_avi_file );
@@ -633,6 +702,7 @@ void S_StopAviDemo( void )
 	}
 
 	s_avi_active = false;
+	s_avi_container = false;
 	s_avi_bytes_written = 0;
 	s_avi_sample_remainder = 0.0;
 }
@@ -860,7 +930,7 @@ static unsigned S_HandleActivateCmd( const sndActivateCmd_t *cmd )
 static unsigned S_HandleAviDemoCmd( const sndAviDemo_t *cmd )
 {
 	if( cmd->begin )
-		S_BeginAviDemo();
+		S_BeginAviDemo( cmd->containerMode != 0 );
 	else
 		S_StopAviDemo();
 	return sizeof( *cmd );
