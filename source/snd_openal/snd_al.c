@@ -34,6 +34,8 @@ float s_attenuation_refdistance = 0;
 
 static bool snd_shutdown_bug = false;
 
+static void S_Shutdown( bool verbose );
+
 /*
 * Commands
 */
@@ -51,16 +53,19 @@ static void S_ListDevices_f( void )
 	curDevice = ( char * )qalcGetString( alDevice, ALC_DEVICE_SPECIFIER );
 	device = ( char * )qalcGetString( NULL, ALC_DEVICE_SPECIFIER );
 
-	for( ; *device; device += strlen( device ) + 1 )
+	if( device )
 	{
-		if( defaultDevice && !strcmp( device, defaultDevice ) )
-			Com_Printf( "(def) : " );
-		else if( curDevice && !strcmp( device, curDevice ) )
-			Com_Printf( "(cur) : " );
-		else
-			Com_Printf( "      : " );
+		for( ; *device; device += strlen( device ) + 1 )
+		{
+			if( defaultDevice && !strcmp( device, defaultDevice ) )
+				Com_Printf( "(def) : " );
+			else if( curDevice && !strcmp( device, curDevice ) )
+				Com_Printf( "(cur) : " );
+			else
+				Com_Printf( "      : " );
 
-		Com_Printf( "%s\n", device );
+			Com_Printf( "%s\n", device );
+		}
 	}
 }
 
@@ -140,12 +145,14 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 	int numDevices;
 	int userDeviceNum = -1;
 	char *devices, *defaultDevice;
+	const char *vendor;
 	cvar_t *s_openAL_device;
 
 	alDevice = NULL;
 	alContext = NULL;
 
 	s_last_update_time = 0;
+	snd_shutdown_bug = false;
 
 	// get system default device identifier
 	defaultDevice = ( char * )qalcGetString( NULL, ALC_DEFAULT_DEVICE_SPECIFIER );
@@ -158,15 +165,19 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 	s_openAL_device = trap_Cvar_Get( "s_openAL_device", ALDEVICE_DEFAULT ? ALDEVICE_DEFAULT : defaultDevice, CVAR_ARCHIVE|CVAR_LATCH_SOUND );
 
 	devices = ( char * )qalcGetString( NULL, ALC_DEVICE_SPECIFIER );
-	for( numDevices = 0; *devices; devices += strlen( devices ) + 1, numDevices++ )
+	numDevices = 0;
+	if( devices )
 	{
-		if( !Q_stricmp( s_openAL_device->string, devices ) )
+		for( ; *devices; devices += strlen( devices ) + 1, numDevices++ )
 		{
-			userDeviceNum = numDevices;
+			if( !Q_stricmp( s_openAL_device->string, devices ) )
+			{
+				userDeviceNum = numDevices;
 
-			// force case sensitive
-			if( strcmp( s_openAL_device->string, devices ) )
-				trap_Cvar_ForceSet( "s_openAL_device", devices );
+				// force case sensitive
+				if( strcmp( s_openAL_device->string, devices ) )
+					trap_Cvar_ForceSet( "s_openAL_device", devices );
+			}
 		}
 	}
 
@@ -184,10 +195,13 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 		trap_Cvar_ForceSet( "s_openAL_device", ALDEVICE_DEFAULT ? ALDEVICE_DEFAULT : defaultDevice );
 
 		devices = ( char * )qalcGetString( NULL, ALC_DEVICE_SPECIFIER );
-		for( numDevices = 0; *devices; devices += strlen( devices ) + 1, numDevices++ )
+		if( devices )
 		{
-			if( !Q_stricmp( s_openAL_device->string, devices ) )
-				userDeviceNum = numDevices;
+			for( numDevices = 0; *devices; devices += strlen( devices ) + 1, numDevices++ )
+			{
+				if( !Q_stricmp( s_openAL_device->string, devices ) )
+					userDeviceNum = numDevices;
+			}
 		}
 
 		if( userDeviceNum == -1 )
@@ -206,9 +220,19 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 	if( !alContext )
 	{
 		Com_Printf( "Failed to create context\n" );
+		qalcCloseDevice( alDevice );
+		alDevice = NULL;
 		return false;
 	}
-	qalcMakeContextCurrent( alContext );
+	if( !qalcMakeContextCurrent( alContext ) )
+	{
+		Com_Printf( "Failed to make context current\n" );
+		qalcDestroyContext( alContext );
+		alContext = NULL;
+		qalcCloseDevice( alDevice );
+		alDevice = NULL;
+		return false;
+	}
 
 	if( verbose )
 	{
@@ -221,8 +245,11 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 			Com_Printf( "  Devices:    " );
 
 			devices = ( char * )qalcGetString( NULL, ALC_DEVICE_SPECIFIER );
-			for( i = 0; *devices; devices += strlen( devices ) + 1, i++ )
-				Com_Printf( "%s%s", devices, ( i < numDevices - 1 ) ? ", " : "" );
+			if( devices )
+			{
+				for( i = 0; *devices; devices += strlen( devices ) + 1, i++ )
+					Com_Printf( "%s%s", devices, ( i < numDevices - 1 ) ? ", " : "" );
+			}
 			Com_Printf( "\n" );
 
 			if( defaultDevice && *defaultDevice )
@@ -239,7 +266,8 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 	}
 
 	// Check for Linux shutdown race condition
-	if( !Q_stricmp( qalGetString( AL_VENDOR ), "J. Valenzuela" ) )
+	vendor = ( const char * )qalGetString( AL_VENDOR );
+	if( vendor && !Q_stricmp( vendor, "J. Valenzuela" ) )
 		snd_shutdown_bug = true;
 
 	qalDopplerFactor( s_doppler->value );
@@ -256,11 +284,13 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 	if( !S_InitDecoders( verbose ) )
 	{
 		Com_Printf( "Failed to init decoders\n" );
+		S_Shutdown( verbose );
 		return false;
 	}
 	if( !S_InitSources( maxEntities, verbose ) )
 	{
 		Com_Printf( "Failed to init sources\n" );
+		S_Shutdown( verbose );
 		return false;
 	}
 
@@ -293,6 +323,9 @@ static void S_Shutdown( bool verbose )
 		qalcCloseDevice( alDevice );
 		alDevice = NULL;
 	}
+
+	s_last_update_time = 0;
+	snd_shutdown_bug = false;
 }
 
 /*
@@ -359,6 +392,10 @@ static void S_SetListener( const vec3_t origin, const vec3_t velocity, const mat
 */
 static void S_Update( void )
 {
+	if( !alContext ) {
+		return;
+	}
+
 	TracyCZoneN( ctx, "S_Update", 1 );
 	S_UpdateMusic();
 
@@ -391,6 +428,10 @@ static void S_Update( void )
 */
 void S_StopAllSounds( bool stopMusic )
 {
+	if( !alContext ) {
+		return;
+	}
+
 	S_StopStreams();
 	S_StopAllSources();
 	if( stopMusic ) {
@@ -403,6 +444,10 @@ void S_StopAllSounds( bool stopMusic )
 */
 void S_Activate( bool activate )
 {
+	if( !alContext ) {
+		return;
+	}
+
 	S_LockBackgroundTrack( !activate );
 
 	// TODO: Actually stop playing sounds while not active?

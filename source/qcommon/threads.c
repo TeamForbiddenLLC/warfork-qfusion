@@ -194,7 +194,7 @@ void QBufPipe_Destroy( qbufPipe_t **ppipe )
 	qbufPipe_t *pipe;
 
 	assert( ppipe != NULL );
-	if( !ppipe ) {
+	if( !ppipe || !*ppipe ) {
 		return;
 	}
 
@@ -225,6 +225,10 @@ static void QBufPipe_Wake( qbufPipe_t *pipe )
 */
 void QBufPipe_Finish( qbufPipe_t *pipe )
 {
+	if( !pipe ) {
+		return;
+	}
+
 	while( Sys_Atomic_CAS( &pipe->cmdbuf_len, 0, 0, pipe->cmdbuf_mutex ) == false && !pipe->terminated ) {
 		QMutex_Lock( pipe->nonempty_mutex );
 		QBufPipe_Wake( pipe );
