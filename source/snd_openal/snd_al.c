@@ -258,11 +258,19 @@ static bool S_Init( void *hwnd, int maxEntities, bool verbose )
 			Com_Printf( "\n" );
 		}
 
-		Com_Printf( "  Device:     %s\n", qalcGetString( alDevice, ALC_DEVICE_SPECIFIER ) );
-		Com_Printf( "  Vendor:     %s\n", qalGetString( AL_VENDOR ) );
-		Com_Printf( "  Version:    %s\n", qalGetString( AL_VERSION ) );
-		Com_Printf( "  Renderer:   %s\n", qalGetString( AL_RENDERER ) );
-		Com_Printf( "  Extensions: %s\n", qalGetString( AL_EXTENSIONS ) );
+		{
+			const char *deviceName = ( const char * )qalcGetString( alDevice, ALC_DEVICE_SPECIFIER );
+			const char *version = ( const char * )qalGetString( AL_VERSION );
+			const char *renderer = ( const char * )qalGetString( AL_RENDERER );
+			const char *extensions = ( const char * )qalGetString( AL_EXTENSIONS );
+			vendor = ( const char * )qalGetString( AL_VENDOR );
+
+			Com_Printf( "  Device:     %s\n", deviceName ? deviceName : "unknown" );
+			Com_Printf( "  Vendor:     %s\n", vendor ? vendor : "unknown" );
+			Com_Printf( "  Version:    %s\n", version ? version : "unknown" );
+			Com_Printf( "  Renderer:   %s\n", renderer ? renderer : "unknown" );
+			Com_Printf( "  Extensions: %s\n", extensions ? extensions : "unknown" );
+		}
 	}
 
 	// Check for Linux shutdown race condition
