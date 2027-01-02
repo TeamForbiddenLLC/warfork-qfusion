@@ -85,6 +85,7 @@ extern cvar_t *s_doppler;
 extern cvar_t *s_sound_velocity;
 
 extern cvar_t *s_globalfocus;
+extern cvar_t *s_openAL_loopback;
 
 extern cvar_t *s_flip;
 
@@ -268,6 +269,7 @@ int S_SeekSteam( snd_stream_t *stream, int ofs, int whence );
 
 void S_BeginAviDemo( void );
 void S_StopAviDemo( void );
+bool S_LoopbackActive( void );
 
 //====================================================================
 

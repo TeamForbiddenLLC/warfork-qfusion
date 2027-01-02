@@ -40,6 +40,17 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <AL/alc.h>
 #endif
 
+#ifndef ALC_SOFT_loopback
+#define ALC_SOFT_loopback 1
+#define ALC_FORMAT_CHANNELS_SOFT 0x1990
+#define ALC_FORMAT_TYPE_SOFT     0x1991
+#define ALC_STEREO_SOFT          0x1501
+#define ALC_SHORT_SOFT           0x1402
+typedef ALCdevice *(ALC_APIENTRY *LPALCLOOPBACKOPENDEVICESOFT)(const ALCchar *deviceName);
+typedef ALCboolean (ALC_APIENTRY *LPALCISRENDERFORMATSUPPORTEDSOFT)(ALCdevice *device, ALCsizei freq, ALCenum channels, ALCenum type);
+typedef void (ALC_APIENTRY *LPALCRENDERSAMPLESSOFT)(ALCdevice *device, ALCvoid *buffer, ALCsizei samples);
+#endif
+
 #ifdef OPENAL_RUNTIME
 extern LPALENABLE qalEnable;
 extern LPALDISABLE qalDisable;
@@ -232,7 +243,13 @@ extern LPALCCAPTURESAMPLES qalcCaptureSamples;
 #define qalcCaptureSamples alcCaptureSamples
 #endif
 
+extern LPALCLOOPBACKOPENDEVICESOFT qalcLoopbackOpenDeviceSOFT;
+extern LPALCISRENDERFORMATSUPPORTEDSOFT qalcIsRenderFormatSupportedSOFT;
+extern LPALCRENDERSAMPLESSOFT qalcRenderSamplesSOFT;
+
 bool QAL_Init( const char *libname, bool verbose );
 void QAL_Shutdown( void );
+bool QAL_InitLoopback( void );
+void QAL_ShutdownLoopback( void );
 
 #endif  // __QAL_H__
