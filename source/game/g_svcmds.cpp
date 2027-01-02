@@ -242,10 +242,34 @@ bool SV_FilterSteamID( uint64_t id, int filtertype ) {
 			if ((filtertype & FILTER_BAN) && !ipfilters[i].ismute)
 				return true;
 
-			if ((filtertype & FILTER_MUTE) && ipfilters[i].ismute)
-				return ((filtertype & FILTER_SHADOWMUTE) > 0) == ipfilters[i].shadowmute;
+			if ((filtertype & FILTER_MUTE) && ipfilters[i].ismute) {
+				if (((filtertype & FILTER_SHADOWMUTE) > 0) == ipfilters[i].shadowmute)
+					return true;
+			}
 		}
 
+
+	return false;
+}
+
+static bool SV_IsSteamIDMuteRemovable( const ipfilter_t *f, uint64_t id, long long maxMinutes ) {
+	if( maxMinutes <= 0 )
+		return false;
+	if( !f->steamban || f->steamid != id || !f->ismute || f->shadowmute )
+		return false;
+	if( !f->timeout || f->timeout <= game.serverTime )
+		return false;
+	return (f->timeout - game.serverTime) / (1000.0f * 60.0f) <= (float)maxMinutes;
+}
+
+bool SV_FilterSteamIDMuteRemovable( uint64_t id, int maxMinutes ) {
+	int i;
+
+	for( i = 0; i < numipfilters; i++ )
+	{
+		if( SV_IsSteamIDMuteRemovable( &ipfilters[i], id, maxMinutes ) )
+			return true;
+	}
 
 	return false;
 }
@@ -455,9 +479,16 @@ static void CmdRemoveSteamIpListEntry(bool mute){
 	for( i = 0; i < numipfilters; i++ )
 		if( ipfilters[i].steamban && ipfilters[i].ismute == mute && ipfilters[i].steamid == steamid )
 		{
-			// skip if the timeout is going to be longer than argv 2 so that callvote unmute can't delete a permanent unmute
-			if (trap_Cmd_Argc() > 2 && (!ipfilters[i].timeout || (ipfilters[i].timeout - game.serverTime)/(1000.0f*60.0f) > atoll(trap_Cmd_Argv(2))))
-				continue;
+			// skip shadowmutes and entries longer than argv 2 so callvote unmute can't delete admin or shadow mutes
+			if (trap_Cmd_Argc() > 2)
+			{
+				long long maxMinutes = atoll(trap_Cmd_Argv(2));
+				if (mute && !SV_IsSteamIDMuteRemovable(&ipfilters[i], steamid, maxMinutes))
+					continue;
+				if (!mute && (maxMinutes <= 0 || !ipfilters[i].timeout || ipfilters[i].timeout <= game.serverTime
+					|| (ipfilters[i].timeout - game.serverTime)/(1000.0f*60.0f) > (float)maxMinutes))
+					continue;
+			}
 			for( j = i+1; j < numipfilters; j++ )
 				ipfilters[j-1] = ipfilters[j];
 			numipfilters--;

@@ -1350,9 +1350,12 @@ static void G_VoteUnmuteExtraHelp( edict_t *ent )
 	G_PrintMsg( ent, "%s", msg );
 }
 
+#define CALLVOTE_UNMUTE_MAX_MINUTES 15
+
 static bool G_VoteUnmuteValidate( callvotedata_t *vote, bool first )
 {
 	int who = -1;
+	edict_t *ent;
 
 	if( first )
 	{
@@ -1363,13 +1366,7 @@ static bool G_VoteUnmuteValidate( callvotedata_t *vote, bool first )
 		else
 			who = -1;
 
-		if( who != -1 )
-		{
-			// we save the player id to be kicked, so we don't later get confused by new ids or players changing names
-			vote->data = G_Malloc( sizeof( int ) );
-			memcpy( vote->data, &who, sizeof( int ) );
-		}
-		else
+		if( who == -1 )
 		{
 			G_PrintMsg( vote->caller, "%sNo such player\n", S_COLOR_RED );
 			return false;
@@ -1377,23 +1374,60 @@ static bool G_VoteUnmuteValidate( callvotedata_t *vote, bool first )
 	}
 	else
 	{
+		if( !vote->data )
+			return false;
 		memcpy( &who, vote->data, sizeof( int ) );
 	}
 
-	if( !game.edicts[who+1].r.inuse )
+	if( who < 0 || who >= gs.maxclients )
+		return false;
+
+	ent = &game.edicts[who+1];
+	if( !ent->r.inuse || !ent->r.client )
 	{
 		return false;
 	}
-	else
+
+	if( ent->r.client->authenticated )
 	{
-		if( !vote->string || Q_stricmp( vote->string, game.edicts[who+1].r.client->netname ) )
+		if( !SV_FilterSteamID( ent->r.client->steamid, FILTER_MUTE ) )
 		{
-			if( vote->string ) G_Free( vote->string );
-			vote->string = G_CopyString( game.edicts[who+1].r.client->netname );
+			if( first )
+				G_PrintMsg( vote->caller, "%s%s is not muted\n", S_COLOR_RED, ent->r.client->netname );
+			return false;
 		}
 
-		return true;
+		if( !SV_FilterSteamIDMuteRemovable( ent->r.client->steamid, CALLVOTE_UNMUTE_MAX_MINUTES ) )
+		{
+			if( first )
+				G_PrintMsg( vote->caller, "%s%s cannot be unmuted by vote.\n", S_COLOR_RED, ent->r.client->netname );
+			return false;
+		}
 	}
+	else
+	{
+		if( !ent->r.client->muted )
+		{
+			if( first )
+				G_PrintMsg( vote->caller, "%s%s is not muted\n", S_COLOR_RED, ent->r.client->netname );
+			return false;
+		}
+	}
+
+	if( first )
+	{
+		// we save the player id to be unmuted, so we don't later get confused by new ids or players changing names
+		vote->data = G_Malloc( sizeof( int ) );
+		memcpy( vote->data, &who, sizeof( int ) );
+	}
+
+	if( !vote->string || Q_stricmp( vote->string, ent->r.client->netname ) )
+	{
+		if( vote->string ) G_Free( vote->string );
+		vote->string = G_CopyString( ent->r.client->netname );
+	}
+
+	return true;
 }
 
 // chat unmute
@@ -1408,7 +1442,7 @@ static void G_VoteUnmutePassed( callvotedata_t *vote )
 		return;
 
 	if (ent->r.client->authenticated){
-		trap_Cmd_ExecuteText( EXEC_APPEND, va( "removemute %llu 15\n", ent->r.client->steamid ) );
+		trap_Cmd_ExecuteText( EXEC_APPEND, va( "removemute %llu %d\n", ent->r.client->steamid, CALLVOTE_UNMUTE_MAX_MINUTES ) );
 	} else {
 		ent->r.client->muted = 0;
 	}
