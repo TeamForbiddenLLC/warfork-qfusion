@@ -34,6 +34,7 @@ static bool consolekeys[256];   // if true, can't be rebound while in console
 static bool menubound[256];     // if true, can't be rebound while in menu
 static int key_repeats[256];   // if > 1, it is autorepeating
 static bool keydown[256];
+static bool keyaction_down[256];
 
 static bool	key_initialized = false;
 
@@ -243,21 +244,50 @@ const char *Key_KeynumToString( int keynum )
 
 
 /*
+* Key_ReleaseAction
+*/
+static void Key_ReleaseAction( int key, unsigned time )
+{
+	char cmd[1024];
+	const char *kb;
+	int len;
+
+	if( !keyaction_down[key] )
+		return;
+
+	keyaction_down[key] = false;
+	kb = keybindings[key];
+	if( !kb || kb[0] != '+' )
+		return;
+
+	len = Q_snprintfz( cmd, sizeof( cmd ), "-%s %i %u\n", kb + 1, key, time );
+	if( len > 0 && (size_t)len < sizeof( cmd ) )
+		Cbuf_AddText( cmd );
+}
+
+/*
 * Key_SetBinding
 */
 void Key_SetBinding( int keynum, const char *binding )
 {
-	if( keynum == -1 )
+	if( keynum < 0 || keynum >= 256 )
 		return;
 
 	// free old bindings
 	if( keybindings[keynum] )
 	{
+		if( keyaction_down[keynum] && ( !binding || strcmp( keybindings[keynum], binding ) != 0 ) )
+			Key_ReleaseAction( keynum, 0 );
+
 		if( !Q_stricmp( keybindings[keynum], "toggleconsole" ) )
 			consolebinded--;
 
 		Mem_ZoneFree( keybindings[keynum] );
 		keybindings[keynum] = NULL;
+	}
+	else if( keyaction_down[keynum] )
+	{
+		keyaction_down[keynum] = false;
 	}
 
 	if( !binding )
@@ -519,6 +549,7 @@ void Key_Shutdown( void )
 	Cmd_RemoveCommand( "unbindall" );
 	Cmd_RemoveCommand( "bindlist" );
 
+	memset( keyaction_down, 0, sizeof( keyaction_down ) );
 	Key_Unbindall();
 }
 
@@ -650,9 +681,16 @@ void Key_Event( int key, bool down, unsigned time )
 	char *kb;
 	char cmd[1024];
 	bool handled = false;
-	int numkey = Key_NumPadKeyValue( key );
-	bool have_quickmenu = SCR_IsQuickMenuShown();
-	bool numeric = numkey >= '0' && numkey <='9';
+	int numkey;
+	bool have_quickmenu;
+	bool numeric;
+
+	if( key < 0 || key >= 256 )
+		return;
+
+	numkey = Key_NumPadKeyValue( key );
+	have_quickmenu = SCR_IsQuickMenuShown();
+	numeric = numkey >= '0' && numkey <= '9';
 
 	// update auto-repeat status
 	if( down )
@@ -694,7 +732,17 @@ void Key_Event( int key, bool down, unsigned time )
 	if( Key_IsToggleConsole( key ) )
 	{
 		if( !down )
+		{
+			Key_ReleaseAction( key, time );
+			if( keydown[key] )
+			{
+				keydown[key] = false;
+				anykeydown--;
+				if( anykeydown < 0 )
+					anykeydown = 0;
+			}
 			return;
+		}
 		Con_ToggleConsole_f();
 		return;
 	}
@@ -760,13 +808,16 @@ void Key_Event( int key, bool down, unsigned time )
 			{ // button commands add keynum and time as a parm
 				if( down )
 				{
-					Q_snprintfz( cmd, sizeof( cmd ), "%s %i %u\n", kb, key, time );
-					Cbuf_AddText( cmd );
+					int len = Q_snprintfz( cmd, sizeof( cmd ), "%s %i %u\n", kb, key, time );
+					if( len > 0 && (size_t)len < sizeof( cmd ) )
+					{
+						Cbuf_AddText( cmd );
+						keyaction_down[key] = true;
+					}
 				}
-				else if( keydown[key] )
+				else if( keyaction_down[key] )
 				{
-					Q_snprintfz( cmd, sizeof( cmd ), "-%s %i %u\n", kb+1, key, time );
-					Cbuf_AddText( cmd );
+					Key_ReleaseAction( key, time );
 				}
 			}
 			else if( down )
@@ -778,19 +829,27 @@ void Key_Event( int key, bool down, unsigned time )
 		handled = true; // can't return here, because we want to track keydown & repeats
 	}
 
+	if( !down && keyaction_down[key] )
+	{
+		if( !handled && in_debug && in_debug->integer && keybindings[key] ) {
+			Com_Printf( "key:%i down:%i time:%i %s\n", key, down, time, keybindings[key] );
+		}
+		Key_ReleaseAction( key, time );
+	}
+
 	// track if any key is down for BUTTON_ANY
-	keydown[key] = down;
 	if( down )
 	{
-		if( key_repeats[key] == 1 )
+		if( key_repeats[key] == 1 && !keydown[key] )
 			anykeydown++;
 	}
-	else
+	else if( keydown[key] )
 	{
 		anykeydown--;
 		if( anykeydown < 0 )
 			anykeydown = 0;
 	}
+	keydown[key] = down;
 
 	if( cls.key_dest == key_menu )
 	{
@@ -835,15 +894,16 @@ void Key_ClearStates( void )
 {
 	int i;
 
-	anykeydown = false;
-
 	for( i = 0; i < 256; i++ )
 	{
-		if( keydown[i] || key_repeats[i] )
+		if( keydown[i] || key_repeats[i] || keyaction_down[i] )
 			Key_Event( i, false, 0 );
 		keydown[i] = 0;
 		key_repeats[i] = 0;
+		keyaction_down[i] = false;
 	}
+
+	anykeydown = 0;
 }
 
 
