@@ -1039,6 +1039,8 @@ static tv_master_t tv_masters[MAX_MASTERS];    // address of group servers
 */
 static void TV_Downstream_AddMaster_f( const char *address, bool steam )
 {
+	netadr_t addrs[2];
+	size_t count, j;
 	int i;
 
 	if( !address || !address[0] )
@@ -1050,28 +1052,54 @@ static void TV_Downstream_AddMaster_f( const char *address, bool steam )
 		return;
 	}
 
-	for( i = 0; i < MAX_MASTERS; i++ )
+	count = NET_StringToAddresses( address, addrs, sizeof( addrs ) / sizeof( addrs[0] ) );
+	if( count == 0 )
 	{
-		tv_master_t *master = &tv_masters[i];
-
-		if( master->address.type != NA_NOTRANSMIT )
-			continue;
-
-		if( !NET_StringToAddress( address, &master->address ) )
-		{
-			Com_Printf( "'TV_Downstream_AddMaster_f' Bad Master server address: %s\n", address );
-			return;
-		}
-		if( NET_GetAddressPort( &master->address ) == 0 )
-			NET_SetAddressPort( &master->address, steam ? PORT_MASTER_STEAM : PORT_MASTER );
-
-		master->steam = steam;
-
-		Com_Printf( "Added new master server #%i at %s\n", i, NET_AddressToString( &master->address ) );
+		Com_Printf( "'TV_Downstream_AddMaster_f' Bad Master server address: %s\n", address );
 		return;
 	}
 
-	Com_Printf( "'TV_Downstream_AddMaster_f' List of master servers is already full\n" );
+	for( j = 0; j < count; j++ )
+	{
+		bool duplicate = false;
+
+		if( NET_GetAddressPort( &addrs[j] ) == 0 )
+			NET_SetAddressPort( &addrs[j], steam ? PORT_MASTER_STEAM : PORT_MASTER );
+
+		for( i = 0; i < MAX_MASTERS; i++ )
+		{
+			if( tv_masters[i].address.type == NA_NOTRANSMIT )
+				continue;
+
+			if( tv_masters[i].steam == steam && NET_CompareAddress( &tv_masters[i].address, &addrs[j] ) )
+			{
+				duplicate = true;
+				break;
+			}
+		}
+		if( duplicate )
+			continue;
+
+		for( i = 0; i < MAX_MASTERS; i++ )
+		{
+			tv_master_t *master = &tv_masters[i];
+
+			if( master->address.type != NA_NOTRANSMIT )
+				continue;
+
+			master->address = addrs[j];
+			master->steam = steam;
+
+			Com_Printf( "Added new master server #%i at %s\n", i, NET_AddressToString( &master->address ) );
+			break;
+		}
+
+		if( i == MAX_MASTERS )
+		{
+			Com_Printf( "'TV_Downstream_AddMaster_f' List of master servers is already full\n" );
+			return;
+		}
+	}
 }
 
 /*
@@ -1143,23 +1171,25 @@ void TV_Downstream_MasterHeartbeat( void )
 	{
 		tv_master_t *master = &tv_masters[i];
 
-		if( master->address.type != NA_NOTRANSMIT )
+		if( master->address.type != NA_IP && master->address.type != NA_IP6 )
+			continue;
+
+		socket = ( master->address.type == NA_IP6 ? &tvs.socket_udp6 : &tvs.socket_udp );
+		if( !socket->open )
+			continue;
+
+		if( tv_log_heartbeats->integer )
+			Com_Printf( "Sending heartbeat to %s\n", NET_AddressToString( &master->address ) );
+
+		if( master->steam )
 		{
-			if( tv_log_heartbeats->integer )
-				Com_Printf( "Sending heartbeat to %s\n", NET_AddressToString( &master->address ) );
-
-			socket = ( master->address.type == NA_IP6 ? &tvs.socket_udp6 : &tvs.socket_udp );
-
-			if( master->steam )
-			{
-				uint8_t steamHeartbeat = 'q';
-				NET_SendPacket( socket, &steamHeartbeat, sizeof( steamHeartbeat ), &master->address, NET_SEND_UNRELIABLE );
-			}
-			else
-			{
-				// warning: "DarkPlaces" is a protocol name here, not a game name. Do not replace it.
-				Netchan_OutOfBandPrint( socket, &master->address, "heartbeat DarkPlaces\n" );
-			}
+			uint8_t steamHeartbeat = 'q';
+			NET_SendPacket( socket, &steamHeartbeat, sizeof( steamHeartbeat ), &master->address, NET_SEND_UNRELIABLE );
+		}
+		else
+		{
+			// warning: "DarkPlaces" is a protocol name here, not a game name. Do not replace it.
+			Netchan_OutOfBandPrint( socket, &master->address, "heartbeat DarkPlaces\n" );
 		}
 	}
 }
@@ -1181,9 +1211,11 @@ void TV_Downstream_MasterSendQuit( void )
 	{
 		tv_master_t *master = &tv_masters[i];
 
-		if( master->steam && ( master->address.type != NA_NOTRANSMIT ) )
+		if( master->steam && ( master->address.type == NA_IP || master->address.type == NA_IP6 ) )
 		{
 			socket_t *socket = ( master->address.type == NA_IP6 ? &tvs.socket_udp6 : &tvs.socket_udp );
+			if( !socket->open )
+				continue;
 			Com_Printf( "Sending quit to %s\n", NET_AddressToString( &master->address ) );
 			NET_SendPacket( socket, ( const uint8_t * )quitMessage, sizeof( quitMessage ), &master->address, NET_SEND_UNRELIABLE );
 		}
