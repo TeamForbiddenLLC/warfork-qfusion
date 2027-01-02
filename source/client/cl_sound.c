@@ -287,8 +287,16 @@ void CL_SoundModule_Init( bool verbose )
 
 	if( !CL_SoundModule_Load( sound_modules[s_module->integer-1], &import, verbose ) )
 	{
-		if( s_module->integer == s_module_fallback->integer ||
-			!CL_SoundModule_Load( sound_modules[s_module_fallback->integer-1], &import, verbose ) )
+		bool fallback_loaded = false;
+
+		if( s_module_fallback->integer && s_module->integer != s_module_fallback->integer )
+		{
+			if( !cl_soundmodulepool )
+				cl_soundmodulepool = Mem_AllocPool( NULL, "Client Sound Module" );
+			fallback_loaded = CL_SoundModule_Load( sound_modules[s_module_fallback->integer-1], &import, verbose );
+		}
+
+		if( !fallback_loaded )
 		{
 			if( verbose )
 			{

@@ -228,6 +228,9 @@ bool S_InitSources( int maxEntities, bool verbose )
 	memset( srclist, 0, sizeof( srclist ) );
 	src_count = 0;
 
+	// Clear any stale OpenAL error before probing source allocation
+	qalGetError();
+
 	// Allocate as many sources as possible
 	for( i = 0; i < MAX_SRC; i++ )
 	{
@@ -243,7 +246,13 @@ bool S_InitSources( int maxEntities, bool verbose )
 		Com_Printf( "allocated %d sources\n", src_count );
 
 	if( maxEntities < 1 )
+	{
+		for( i = 0; i < src_count; i++ )
+			qalDeleteSources( 1, &srclist[i].source );
+		memset( srclist, 0, sizeof( srclist ) );
+		src_count = 0;
 		return false;
+	}
 
 	entlist = ( sentity_t * )S_Malloc( sizeof( sentity_t ) * maxEntities );
 	max_ents = maxEntities;
@@ -270,9 +279,11 @@ void S_ShutdownSources( void )
 	}
 
 	memset( srclist, 0, sizeof( srclist ) );
+	src_count = 0;
 
 	S_Free( entlist );
 	entlist = NULL;
+	max_ents = 0;
 
 	src_inited = false;
 }

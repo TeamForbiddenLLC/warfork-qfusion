@@ -40,6 +40,7 @@ cvar_t *s_flip;
 
 static int s_registration_sequence = 1;
 static bool s_registering;
+static bool s_cmds_registered;
 
 // batch entity spatializations
 static unsigned s_num_ent_spats;
@@ -114,6 +115,8 @@ bool SF_Init( void *hwnd, int maxEntities, bool verbose )
 	soundpool = S_MemAllocPool( "OpenAL sound module" );
 	
 	s_num_ent_spats = 0;
+	s_registering = false;
+	s_cmds_registered = false;
 
 #ifdef OPENAL_RUNTIME
 	if( !QAL_Init( ALDRIVER, verbose ) )
@@ -126,6 +129,7 @@ bool SF_Init( void *hwnd, int maxEntities, bool verbose )
 #endif
 		{
 			Com_Printf( "Failed to load OpenAL library: %s\n", ALDRIVER );
+			SF_Shutdown( verbose );
 			return false;
 		}
 	}
@@ -149,19 +153,26 @@ bool SF_Init( void *hwnd, int maxEntities, bool verbose )
 	trap_Cmd_AddCommand( "pausemusic", SF_PauseBackgroundTrack );
 	trap_Cmd_AddCommand( "soundlist", SF_SoundList_f );
 	trap_Cmd_AddCommand( "s_devices", SF_ListDevices_f );
+	s_cmds_registered = true;
 
 	s_cmdPipe = S_CreateSoundCmdPipe();
 	if( !s_cmdPipe ) {
+		SF_Shutdown( verbose );
 		return false;
 	}
 
 	s_backThread = trap_Thread_Create( S_BackgroundUpdateProc, s_cmdPipe );
+	if( !s_backThread ) {
+		SF_Shutdown( verbose );
+		return false;
+	}
 
 	S_IssueInitCmd( s_cmdPipe, hwnd, maxEntities, verbose );
 
 	S_FinishSoundCmdPipe( s_cmdPipe );
 
 	if( !alContext ) {
+		SF_Shutdown( verbose );
 		return false;
 	}
 
@@ -179,38 +190,50 @@ void SF_Shutdown( bool verbose )
 		return;
 	}
 	
-	SF_StopAllSounds( true, true );
+	if( s_cmdPipe && s_backThread ) {
+		if( alContext ) {
+			SF_StopAllSounds( true, true );
 
-	// wake up the mixer
-	SF_Activate( true );
+			// wake up the mixer
+			SF_Activate( true );
 
-	// wait for the queue to be processed
-	S_FinishSoundCmdPipe( s_cmdPipe );
+			// wait for the queue to be processed
+			S_FinishSoundCmdPipe( s_cmdPipe );
 
-	S_ShutdownBuffers();
+			S_ShutdownBuffers();
+		}
 
-	// shutdown backend
-	S_IssueShutdownCmd( s_cmdPipe, verbose );
+		// shutdown backend
+		S_IssueShutdownCmd( s_cmdPipe, verbose );
 
-	// wait for the queue to be processed
-	S_FinishSoundCmdPipe( s_cmdPipe );
+		// wait for the queue to be processed
+		S_FinishSoundCmdPipe( s_cmdPipe );
 
-	// wait for the backend thread to die
-	trap_Thread_Join( s_backThread );
-	s_backThread = NULL;
+		// wait for the backend thread to die
+		trap_Thread_Join( s_backThread );
+		s_backThread = NULL;
+	}
 
-	S_DestroySoundCmdPipe( &s_cmdPipe );
+	if( s_cmdPipe ) {
+		S_DestroySoundCmdPipe( &s_cmdPipe );
+	}
 
+	if( s_cmds_registered ) {
 #ifdef ENABLE_PLAY
-	trap_Cmd_RemoveCommand( "play" );
+		trap_Cmd_RemoveCommand( "play" );
 #endif
-	trap_Cmd_RemoveCommand( "music" );
-	trap_Cmd_RemoveCommand( "stopmusic" );
-	trap_Cmd_RemoveCommand( "prevmusic" );
-	trap_Cmd_RemoveCommand( "nextmusic" );
-	trap_Cmd_RemoveCommand( "pausemusic" );
-	trap_Cmd_RemoveCommand( "soundlist" );
-	trap_Cmd_RemoveCommand( "s_devices" );
+		trap_Cmd_RemoveCommand( "music" );
+		trap_Cmd_RemoveCommand( "stopmusic" );
+		trap_Cmd_RemoveCommand( "prevmusic" );
+		trap_Cmd_RemoveCommand( "nextmusic" );
+		trap_Cmd_RemoveCommand( "pausemusic" );
+		trap_Cmd_RemoveCommand( "soundlist" );
+		trap_Cmd_RemoveCommand( "s_devices" );
+		s_cmds_registered = false;
+	}
+
+	s_num_ent_spats = 0;
+	s_registering = false;
 
 	QAL_Shutdown();
 
