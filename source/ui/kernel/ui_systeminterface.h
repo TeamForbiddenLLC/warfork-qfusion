@@ -38,6 +38,14 @@ public:
 	/// @param[in] input String as received from XML.
 	/// @return Number of translations that occured.
 	virtual int TranslateString(Rocket::Core::String& translated, const Rocket::Core::String& input);
+
+	/// Get the contents of the system clipboard.
+	/// @param[out] text Clipboard text in UCS-2.
+	virtual void GetClipboardText(Rocket::Core::WString &text);
+
+	/// Set the contents of the system clipboard.
+	/// @param[in] text Clipboard text in UCS-2.
+	virtual void SetClipboardText(const Rocket::Core::WString &text);
 };
 
 }

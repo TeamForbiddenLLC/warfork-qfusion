@@ -78,6 +78,7 @@ char *Sys_GetClipboardData( bool primary )
 
 bool Sys_SetClipboardData( const char *data )
 {
+	return false;
 }
 
 void Sys_FreeClipboardData( char *data )

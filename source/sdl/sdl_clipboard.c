@@ -14,7 +14,7 @@ char *Sys_GetClipboardData( bool primary )
 */
 bool Sys_SetClipboardData( const char *data )
 {
-	return SDL_SetClipboardText( data );
+	return SDL_SetClipboardText( data ) == 0;
 }
 
 /*

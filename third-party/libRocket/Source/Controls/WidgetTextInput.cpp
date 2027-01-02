@@ -335,28 +335,79 @@ void WidgetTextInput::ProcessEvent(Core::Event& event)
 
 			case Core::Input::KI_X:
 			{
-                if (ctrl)
-                {
-                    CopySelection();
-                    DeleteSelection();
-                }
+				if (ctrl && CanCopy())
+				{
+					CopySelection();
+					if (selection_length > 0)
+					{
+						DeleteSelection();
+						DispatchChangeEvent();
+						UpdateSelection(false);
+						ShowCursor(true);
+					}
+				}
 			}
 			break;
 
 			case Core::Input::KI_V:
 			{
-                if (ctrl)
-                {
-    				const Core::WString clipboard_content = Clipboard::Get();
-    				for (size_t i = 0; i < clipboard_content.Length(); ++i)
-    				{
-    					if (max_length > 0 &&
-    						(int) Core::WString(GetElement()->GetAttribute< Rocket::Core::String >("value", "")).Length() > max_length)
-    						break;
+				if (ctrl)
+				{
+					const Core::WString clipboard_content = Clipboard::Get();
+					Core::WString value = GetElement()->GetAttribute< Rocket::Core::String >("value", "");
+					const size_t val_len = value.Length();
+					size_t sel_begin = 0;
+					size_t sel_end = 0;
+					if (selection_length > 0 && selection_begin_index >= 0 && (size_t)selection_begin_index < val_len)
+					{
+						sel_begin = (size_t)selection_begin_index;
+						const size_t raw_len = (size_t)selection_length;
+						sel_end = (raw_len < val_len - sel_begin) ? (sel_begin + raw_len) : val_len;
+					}
 
-    					AddCharacter(clipboard_content[i]);
-    				}
-                }
+					const size_t eff_len = val_len - (sel_end - sel_begin);
+					if (max_length >= 0 && eff_len >= (size_t)max_length)
+						break;
+
+					const size_t limit = (max_length >= 0) ? ((size_t)max_length - eff_len) : clipboard_content.Length();
+					const size_t reserve_len = (clipboard_content.Length() < limit) ? clipboard_content.Length() : limit;
+					Core::WString filtered;
+					filtered.Reserve(reserve_len);
+					for (size_t i = 0; i < clipboard_content.Length() && filtered.Length() < limit; ++i)
+					{
+						if (IsCharacterValid(clipboard_content[i]))
+							filtered.Append(clipboard_content[i]);
+					}
+
+					if (!filtered.Empty())
+					{
+						size_t cursor;
+						if (sel_end > sel_begin)
+						{
+							value.Erase(sel_begin, sel_end - sel_begin);
+							cursor = sel_begin;
+						}
+						else
+						{
+							int cur = GetCursorIndex();
+							cursor = (cur > 0) ? (size_t)cur : 0;
+						}
+
+						if (cursor > value.Length())
+							cursor = value.Length();
+
+						value.Insert(cursor, filtered);
+						selection_length = 0;
+						edit_index = (int)(cursor + filtered.Length());
+
+						Rocket::Core::String utf8_value;
+						value.ToUTF8(utf8_value);
+						GetElement()->SetAttribute("value", utf8_value);
+						DispatchChangeEvent();
+						UpdateSelection(false);
+						ShowCursor(true);
+					}
+				}
 			}
 			break;
 
@@ -490,8 +541,14 @@ bool WidgetTextInput::DeleteCharacter(bool back)
 // Copies the selection (if any) to the clipboard.
 void WidgetTextInput::CopySelection()
 {
-	const Core::String& value = GetElement()->GetAttribute< Rocket::Core::String >("value", "");
-	Clipboard::Set(Core::String(value.Substring(selection_begin_index, selection_length)));
+	if (!CanCopy() || selection_length <= 0 || selection_begin_index < 0)
+		return;
+
+	const Core::WString value = GetElement()->GetAttribute< Rocket::Core::String >("value", "");
+	if ((size_t)selection_begin_index >= value.Length())
+		return;
+
+	Clipboard::Set(value.Substring((size_t)selection_begin_index, (size_t)selection_length));
 }
 
 // Returns the absolute index of the cursor.
@@ -937,18 +994,26 @@ void WidgetTextInput::DeleteSelection()
 {
 	if (selection_length > 0)
 	{
-		const Core::WString& value = GetElement()->GetAttribute< Rocket::Core::String >("value", "");
+		const Core::WString value = GetElement()->GetAttribute< Rocket::Core::String >("value", "");
+		const size_t val_len = value.Length();
+		if (selection_begin_index < 0 || (size_t)selection_begin_index >= val_len)
+		{
+			ClearSelection();
+			return;
+		}
+
+		const size_t sel_begin = (size_t)selection_begin_index;
+		const size_t raw_len = (size_t)selection_length;
+		const size_t sel_end = (raw_len < val_len - sel_begin) ? (sel_begin + raw_len) : val_len;
 
 		Rocket::Core::String new_value;
-		Core::WString(value.Substring(0, selection_begin_index) + value.Substring(selection_begin_index + selection_length)).ToUTF8(new_value);
+		Core::WString(value.Substring(0, sel_begin) + value.Substring(sel_end)).ToUTF8(new_value);
+
+		// Clear selection and update edit_index before SetAttribute so FormatElement()
+		// maps edit_index across any soft-return lines accurately.
+		selection_length = 0;
+		edit_index = (int)sel_begin;
 		GetElement()->SetAttribute("value", new_value);
-
-		// Move the cursor to the beginning of the old selection.
-		absolute_cursor_index = selection_begin_index;
-		UpdateRelativeCursor();
-
-		// Erase our record of the selection.
-		ClearSelection();
 	}
 }
 

@@ -99,6 +99,8 @@ protected:
 	/// @param[in] character The character to validate.
 	/// @return True if the character is allowed, false if not.
 	virtual bool IsCharacterValid(Rocket::Core::word character) = 0;
+	/// Returns true if copying the selection to the clipboard is permitted.
+	virtual bool CanCopy() const { return true; }
 	/// Called when the user pressed enter.
 	virtual void LineBreak() = 0;
 

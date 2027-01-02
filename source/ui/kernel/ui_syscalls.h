@@ -135,6 +135,10 @@ namespace trap
 			return UI_IMPORT.CL_GetClipboardData( primary );
 		}
 
+		inline bool CL_SetClipboardData( const char *data ) {
+			return UI_IMPORT.CL_SetClipboardData( data );
+		}
+
 		inline void CL_FreeClipboardData( char *data ) {
 			UI_IMPORT.CL_FreeClipboardData( data );
 		}

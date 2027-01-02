@@ -140,17 +140,10 @@ static int __wchar_forbidden(unsigned int sym)
 
 static int __utf8_forbidden(unsigned char octet)
 {
-	switch (octet)
-	{
-		case 0xc0:
-		case 0xc1:
-		case 0xf5:
-		case 0xff:
-			return -1;
+	if (octet == 0xc0 || octet == 0xc1 || octet >= 0xf5)
+		return -1;
 
-		default:
-			return 0;
-	}
+	return 0;
 }
 
 
@@ -241,13 +234,20 @@ bool StringUtilities::UTF8toUCS2(const String& input, std::vector< word >& outpu
 		int num_bits = 0;
 		for (int i = 1; i < num_bytes; i++)
 		{
-			ucs4_char |= (word)(p[num_bytes - i] & 0x3f) << num_bits;
+			ucs4_char |= (unsigned int)(p[num_bytes - i] & 0x3f) << num_bits;
 			num_bits += 6;
 		}
-		ucs4_char |= high << num_bits;
+		ucs4_char |= (unsigned int)high << num_bits;
 
-		// Check for surrogate pairs.
-		if (__wchar_forbidden(ucs4_char) != 0)
+		// Reject overlong UTF-8 sequences (including encoded NUL).
+		static const unsigned int min_codepoint[7] = { 0, 0x0, 0x80, 0x800, 0x10000, 0x200000, 0x4000000 };
+		if (ucs4_char < min_codepoint[num_bytes])
+		{
+			return false;
+		}
+
+		// Check for surrogate pairs and values above Unicode max (U+10FFFF).
+		if (__wchar_forbidden(ucs4_char) != 0 || ucs4_char > 0x10ffff)
 		{
 			return false;
 		}
