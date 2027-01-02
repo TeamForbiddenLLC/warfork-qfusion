@@ -68,6 +68,8 @@ static unsigned short SV_MasterPort( master_type_t type ) {
 */
 static void SV_AddMaster_f( char *address, master_type_t type )
 {
+	netadr_t addrs[2];
+	size_t count, j;
 	int i;
 
 	if( !address || !address[0] )
@@ -83,29 +85,54 @@ static void SV_AddMaster_f( char *address, master_type_t type )
 	if( sv.state > ss_game )
 		return;
 
-	for( i = 0; i < MAX_MASTERS; i++ )
+	count = NET_StringToAddresses( address, addrs, sizeof( addrs ) / sizeof( addrs[0] ) );
+	if( count == 0 )
 	{
-		sv_master_t *master = &sv_masters[i];
-
-		if( master->address.type != NA_NOTRANSMIT )
-			continue;
-
-		if( !NET_StringToAddress( address, &master->address ) )
-		{
-			Com_Printf( "'SV_AddMaster_f' Bad Master server address: %s\n", address );
-			return;
-		}
-
-		if( NET_GetAddressPort( &master->address ) == 0 )
-			NET_SetAddressPort( &master->address, SV_MasterPort(type) );
-
-		master->type = type;
-
-		Com_Printf( "Added new master server #%i at %s\n", i, NET_AddressToString( &master->address ) );
+		Com_Printf( "'SV_AddMaster_f' Bad Master server address: %s\n", address );
 		return;
 	}
 
-	Com_Printf( "'SV_AddMaster_f' List of master servers is already full\n" );
+	for( j = 0; j < count; j++ )
+	{
+		bool duplicate = false;
+
+		if( NET_GetAddressPort( &addrs[j] ) == 0 )
+			NET_SetAddressPort( &addrs[j], SV_MasterPort( type ) );
+
+		for( i = 0; i < MAX_MASTERS; i++ )
+		{
+			if( sv_masters[i].address.type == NA_NOTRANSMIT )
+				continue;
+
+			if( sv_masters[i].type == type && NET_CompareAddress( &sv_masters[i].address, &addrs[j] ) )
+			{
+				duplicate = true;
+				break;
+			}
+		}
+		if( duplicate )
+			continue;
+
+		for( i = 0; i < MAX_MASTERS; i++ )
+		{
+			sv_master_t *master = &sv_masters[i];
+
+			if( master->address.type != NA_NOTRANSMIT )
+				continue;
+
+			master->address = addrs[j];
+			master->type = type;
+
+			Com_Printf( "Added new master server #%i at %s\n", i, NET_AddressToString( &master->address ) );
+			break;
+		}
+
+		if( i == MAX_MASTERS )
+		{
+			Com_Printf( "'SV_AddMaster_f' List of master servers is already full\n" );
+			return;
+		}
+	}
 }
 
 
@@ -216,20 +243,22 @@ void SV_MasterSendQuit( void )
 	for( i = 0; i < MAX_MASTERS; i++ )
 	{
 		sv_master_t *master = &sv_masters[i];
+		socket_t *socket;
 
-		if (master->address.type == NA_NOTRANSMIT) continue;
+		if( master->address.type != NA_IP && master->address.type != NA_IP6 )
+			continue;
+
+		socket = ( master->address.type == NA_IP6 ? &svs.socket_udp6 : &svs.socket_udp );
+		if( !socket->open )
+			continue;
 
 		if( dedicated && dedicated->integer )
 			Com_Printf( "Sending quit to %s\n", NET_AddressToString( &master->address ) );
 
 		if( master->type == MASTER_STEAM )
 		{
-			socket_t *socket = ( master->address.type == NA_IP6 ? &svs.socket_udp6 : &svs.socket_udp );
-
 			NET_SendPacket( socket, ( const uint8_t * )quitMessage, sizeof( quitMessage ), &master->address, NET_SEND_UNRELIABLE );
 		} else if (master->type == MASTER_WARFORK) {
-			socket_t *socket = ( master->address.type == NA_IP6 ? &svs.socket_udp6 : &svs.socket_udp );
-
 			MSG_Init(&tmpMessage, tmpMessageData, sizeof(tmpMessageData));
 			MSG_WriteString(&tmpMessage, WARMONGER_MAGIC);
 			MSG_WriteByte(&tmpMessage, WARMONGER_CLOSE_NOTIFY); // close notify
@@ -638,33 +667,34 @@ void SV_MasterHeartbeat( void )
 	for( i = 0; i < MAX_MASTERS; i++ )
 	{
 		sv_master_t *master = &sv_masters[i];
+		socket_t *socket;
 
-		if( master->address.type != NA_NOTRANSMIT )
-		{
-			socket_t *socket;
+		if( master->address.type != NA_IP && master->address.type != NA_IP6 )
+			continue;
 
-			if( dedicated && dedicated->integer && sv_log_heartbeats->integer )
-				Com_Printf( "Sending heartbeat to %s\n", NET_AddressToString( &master->address ) );
+		socket = ( master->address.type == NA_IP6 ? &svs.socket_udp6 : &svs.socket_udp );
+		if( !socket->open )
+			continue;
 
-			socket = ( master->address.type == NA_IP6 ? &svs.socket_udp6 : &svs.socket_udp );
+		if( dedicated && dedicated->integer && sv_log_heartbeats->integer )
+			Com_Printf( "Sending heartbeat to %s\n", NET_AddressToString( &master->address ) );
 
-			switch( master->type ) {
-				case MASTER_STEAM:
-				{
-					uint8_t steamHeartbeat = 'q';
-					NET_SendPacket( socket, &steamHeartbeat, sizeof( steamHeartbeat ), &master->address, NET_SEND_UNRELIABLE );
-					break;
-				}
-				case MASTER_DARKPLACES:
-				{
-					// warning: "DarkPlaces" is a protocol name here, not a game name. Do not replace it.
-					Netchan_OutOfBandPrint( socket, &master->address, "heartbeat DarkPlaces\n" );
-					break;
-				}
-				case MASTER_WARFORK: {
-					SV_SendWFHeartbeat( socket, &master->address );
-					break;
-				}
+		switch( master->type ) {
+			case MASTER_STEAM:
+			{
+				uint8_t steamHeartbeat = 'q';
+				NET_SendPacket( socket, &steamHeartbeat, sizeof( steamHeartbeat ), &master->address, NET_SEND_UNRELIABLE );
+				break;
+			}
+			case MASTER_DARKPLACES:
+			{
+				// warning: "DarkPlaces" is a protocol name here, not a game name. Do not replace it.
+				Netchan_OutOfBandPrint( socket, &master->address, "heartbeat DarkPlaces\n" );
+				break;
+			}
+			case MASTER_WARFORK: {
+				SV_SendWFHeartbeat( socket, &master->address );
+				break;
 			}
 		}
 	}

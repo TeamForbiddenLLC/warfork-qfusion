@@ -1624,57 +1624,68 @@ static bool ParseAddressString( const char *str, char* addr_buff, size_t addr_bu
 }
 
 /*
-* StringToSockaddress
+* ResolveAddressString
 */
-static bool StringToSockaddress( const char *s, struct sockaddr_storage *sadr )
+static struct addrinfo *ResolveAddressString( const char *s )
 {
-	char addr_copy [128];
-	char port_copy [8];
+	char addr_copy[128];
+	char port_copy[8];
 	const char *str;
 	int addr_family;
 
 	assert( s );
-	assert( sadr );
 
 	if( strlen( s ) >= sizeof( addr_copy ) / sizeof( char ) )
 	{
 		NET_SetErrorString( "String too long" );
-		return false;
+		return NULL;
 	}
 
 	str = ( s[0] == '\0' ? "0.0.0.0" : s );
 	if( ParseAddressString( str, addr_copy, sizeof( addr_copy ), port_copy, sizeof( port_copy ), &addr_family ) )
 	{
 		struct addrinfo hints;
-		struct addrinfo* addrinf = NULL;
+		struct addrinfo *addrinf = NULL;
 		int err;
 
-		memset( &hints, 0, sizeof ( hints ) );
+		memset( &hints, 0, sizeof( hints ) );
 		hints.ai_family = addr_family;
 		hints.ai_socktype = SOCK_DGRAM;
 		//hints.ai_flags = AI_NUMERICHOST;
 
 		err = getaddrinfo( addr_copy, port_copy, &hints, &addrinf );
-		if ( err == 0 && addrinf != NULL )
-		{
-			memcpy( sadr, addrinf->ai_addr, addrinf->ai_addrlen );
-			freeaddrinfo( addrinf );
-			return true;
-		}
-		else
-		{
-			NET_SetErrorString( "Host not found" );
-		}
+		if( err == 0 && addrinf != NULL )
+			return addrinf;
 
-		if ( addrinf != NULL )
-			freeaddrinfo ( addrinf );
+		if( addrinf != NULL )
+			freeaddrinfo( addrinf );
+		NET_SetErrorString( "Host not found" );
 	}
 	else
 	{
 		NET_SetErrorString( "Invalid address string" );
 	}
 
-	return false;
+	return NULL;
+}
+
+/*
+* StringToSockaddress
+*/
+static bool StringToSockaddress( const char *s, struct sockaddr_storage *sadr )
+{
+	struct addrinfo *addrinf;
+
+	assert( s );
+	assert( sadr );
+
+	addrinf = ResolveAddressString( s );
+	if( !addrinf )
+		return false;
+
+	memcpy( sadr, addrinf->ai_addr, addrinf->ai_addrlen );
+	freeaddrinfo( addrinf );
+	return true;
 }
 
 
@@ -1706,6 +1717,79 @@ bool NET_StringToAddress( const char *s, netadr_t *address )
 	SockaddressToAddress( (struct sockaddr*)&sadr, address );
 
 	return true;
+}
+
+/*
+* NET_StringToAddresses
+*
+* Resolves up to one IPv4 and one IPv6 address using a single getaddrinfo lookup.
+*/
+size_t NET_StringToAddresses( const char *s, netadr_t *addresses, size_t max_addresses )
+{
+	struct addrinfo *addrinf, *p;
+	bool has_ipv4 = false, has_ipv6 = false;
+	size_t count = 0;
+
+	assert( s );
+
+	if( max_addresses == 0 )
+		return 0;
+
+	assert( addresses );
+
+	if( !strncmp( s, "steam:", 6 ) )
+	{
+		memset( &addresses[0], 0, sizeof( addresses[0] ) );
+		addresses[0].type = NA_SDR;
+		addresses[0].address.steamid = atoll( s + 6 );
+		return 1;
+	}
+
+	addrinf = ResolveAddressString( s );
+	if( !addrinf )
+		return 0;
+
+	for( p = addrinf; p != NULL && count < max_addresses; p = p->ai_next )
+	{
+		netadr_t adr;
+
+		if( p->ai_family == AF_INET )
+		{
+			if( has_ipv4 || !p->ai_addr || p->ai_addrlen < sizeof( struct sockaddr_in ) )
+				continue;
+		}
+		else if( p->ai_family == AF_INET6 )
+		{
+			if( has_ipv6 || !p->ai_addr || p->ai_addrlen < sizeof( struct sockaddr_in6 ) )
+				continue;
+		}
+		else
+		{
+			continue;
+		}
+
+		memset( &adr, 0, sizeof( adr ) );
+		if( p->ai_addr->sa_family != p->ai_family || !SockaddressToAddress( p->ai_addr, &adr ) )
+			continue;
+
+		if( adr.type == NA_IP )
+			has_ipv4 = true;
+		else if( adr.type == NA_IP6 )
+			has_ipv6 = true;
+		else
+			continue;
+
+		addresses[count++] = adr;
+
+		if( has_ipv4 && has_ipv6 )
+			break;
+	}
+
+	freeaddrinfo( addrinf );
+	if( count == 0 )
+		NET_SetErrorString( "Host not found" );
+
+	return count;
 }
 
 /*
